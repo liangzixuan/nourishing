@@ -139,14 +139,24 @@ export function buildCoachPromptContext(
   todayMacros.targets.energy = todayCaloriesTarget;
   todayMacros.remaining.energy = todayCaloriesRemaining;
 
-  const {report, days} = createNutritionReportCapture(
+  const {report} = createNutritionReportCapture(
     state,
     {from: from14, to: day, dayFilter: 'nonempty', includeToday: true, includeSupplements: true},
     {now, timeZone},
   );
-  const daysWithFood = days.filter(d => d.entries?.some(e => e.kind !== 'exercise')).length;
-  const daysWithExercise = days.filter(d => d.entries?.some(e => e.kind === 'exercise')).length;
-  const daysWithBiometrics = days.filter(d => (d.biometrics?.length ?? 0) > 0).length;
+  const daysWithFood = new Set(
+    (state.entries ?? [])
+      .filter(r => r.date >= from14 && r.date <= day && r.kind !== 'exercise')
+      .map(r => r.date),
+  ).size;
+  const daysWithExercise = new Set(
+    (state.entries ?? [])
+      .filter(r => r.date >= from14 && r.date <= day && r.kind === 'exercise')
+      .map(r => r.date),
+  ).size;
+  const daysWithBiometrics = new Set(
+    (state.biometrics ?? []).filter(r => r.date >= from14 && r.date <= day).map(r => r.date),
+  ).size;
   const daysWithWater = (state.biometrics ?? []).filter(
     r => r.date >= from14 && r.date <= day && (r.type === 'Water' || r.type === 'water'),
   );
