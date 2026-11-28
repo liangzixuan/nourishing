@@ -13,8 +13,10 @@ import {mountChartDetail} from './chart-detail.js';
 import {dashboardHealthCardsMarkup,openDashboardHealthCard} from './dashboard-health-cards.js';
 import {request,command,queueCommand} from './diary-api.js';
 import {readDeviceCache,writeDeviceCache} from './device-cache.js';
+import {accountDisplayKey} from './account-display.js';
 import {localDashboardView,localDashboardPatch} from './local-engine.js';
-import {onBackgroundWriteStatus} from './background-writes.js';
+import {onBackgroundWriteStatus,flushBackgroundWrites} from './background-writes.js';
+import {readWriteCopy} from './offline-store.js';
 import {navigationEdge} from './edge-navigation.js';
 import {escape as e,card,button as b,iconButton as ib,symbol as icon,ranges,widgets,chartMarkup} from './dashboard-source/discover-ui.js';
 import {streakSettingsMarkup,newsfeedMarkup} from './dashboard-source/discover-settings-ui.js';
@@ -110,6 +112,13 @@ export async function openDashboardNews({show,close,content,date,news}){
 export function mountDashboard({root,date,show,close,header,content,onChange,onReport,onFasting,onWeight,onConnect,onCoach,onDiary,onHealth,onReady}){
  let data,disposed=false,generation=0,charts=[],pinnedPlots,cgmDetail,chartDetail,controller,clockTimer,refreshTimer,clockStart=0;
  let editSerial=0,writeQueue=Promise.resolve(),pendingRefresh=false,pendingRender=false,refreshAfterRequestId=null,ptrRefreshing=false,ptrGesture=null;
+ let coachFirstName='',coachAbort=null,coachSerial=0;
+ let coachState={view:'menu',prompt:null,response:null,feedback:null,error:null};
+ const refreshCoachName=()=>readDeviceCache(accountDisplayKey).then(cached=>{
+  const first=String(cached?.value?.name??'').trim().split(/\s+/)[0]||'';
+  if(first!==coachFirstName){coachFirstName=first;if(alive()&&data&&coachState.view==='menu')renderCoachCard();}
+ }).catch(()=>{});
+ void refreshCoachName();
  const ownerTicket=readDeviceCache('/api/diary').then(cached=>cached.ticket).catch(()=>null);
  const dashboardPath=()=>'/api/dashboard?'+new URLSearchParams({date:date()});
  const modalOpen=()=>Boolean(content.querySelector('.dashboard-panel')||document.querySelector('dialog[open],[aria-modal="true"]'));
@@ -198,13 +207,80 @@ export function mountDashboard({root,date,show,close,header,content,onChange,onR
   if(label)label.textContent=state==='refreshing'?dc('refreshing'):state==='ready'?dc('releaseToRefresh'):dc('pullToRefresh');
   if(glyph&&state!=='refreshing')glyph.style.transform=`rotate(${Math.min(180,Math.round(height*3))}deg)`;
  }
+ const coachChevronRight='<svg class="dc-coach-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+ const coachChevronLeft='<svg class="dc-coach-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+ const thumbUpSvg='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h4V9H2v11zm20-10a2 2 0 0 0-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L13.17 1 7.59 6.59C7.22 6.95 7 7.45 7 8v10a2 2 0 0 0 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-1z"/></svg>';
+ const thumbDownSvg='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 4h-4v11h4V4zM2 14a2 2 0 0 0 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L10.83 23l5.58-5.59c.37-.36.59-.86.59-1.41V6a2 2 0 0 0-2-2H6c-.83 0-1.54.5-1.84 1.22L1.14 12.27c-.09.23-.14.47-.14.73v1z"/></svg>';
+ const formatCoachMarkdown=text=>e(text).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>').replace(/\n{2,}/g,'<br><br>').replace(/\n/g,'<br>');
+ function coachCardMarkup(){
+  let body;
+  if(coachState.view==='loading'){
+   body=`<div class="dc-inset dc-coach-inset dc-coach-loading-box" role="status" aria-label="${e(dc('coachThinking'))}"><span class="dc-coach-spinner" aria-hidden="true"></span></div>`;
+  }else if(coachState.view==='response'&&coachState.response){
+   const sections=(coachState.response.sections??[]).map(s=>`<div class="dc-coach-section"><h3><span class="dc-coach-emoji" aria-hidden="true">${e(s.emoji)}</span>${e(s.title)}</h3><p>${formatCoachMarkdown(s.body)}</p></div>`).join('');
+   const feedbackText=coachState.feedback?dc('coachHelpfulThanks'):dc('coachHelpful');
+   body=`<div class="dc-inset dc-coach-inset dc-coach-has-response"><div class="dc-coach-response">${sections}<div class="dc-coach-nav-row"><button type="button" class="dc-button dc-coach-back" data-coach-back>${coachChevronLeft}<span>${e(dc('coachGoBack'))}</span></button></div></div><div class="dc-coach-feedback"><span>${e(feedbackText)}</span><div class="dc-coach-thumbs"><button type="button" class="dc-button dc-coach-thumb" data-coach-feedback="up" aria-label="${e(dc('coachHelpfulYes'))}" aria-pressed="${coachState.feedback==='up'}">${thumbUpSvg}</button><button type="button" class="dc-button dc-coach-thumb" data-coach-feedback="down" aria-label="${e(dc('coachHelpfulNo'))}" aria-pressed="${coachState.feedback==='down'}">${thumbDownSvg}</button></div></div></div>${b(dc('coachAdjustSettings'),'coach','dc-pill')}`;
+  }else if(coachState.view==='error'){
+   body=`<div class="dc-inset dc-coach-inset dc-coach-has-response"><div class="dc-coach-response"><p class="dc-coach-error-msg" role="alert">${e(coachState.error||dc('coachUnavailableOffline'))}</p><div class="dc-coach-nav-row"><button type="button" class="dc-button dc-coach-back" data-coach-back>${coachChevronLeft}<span>${e(dc('coachGoBack'))}</span></button><button type="button" class="dc-button dc-coach-retry" data-coach-retry>${e(t('mobileSuggest.retry'))}</button></div></div></div>${b(dc('coachAdjustSettings'),'coach','dc-pill')}`;
+  }else{
+   const greeting=coachFirstName?dc('coachGreeting',{name:coachFirstName}):dc('coachGreetingFallback');
+   const prompts=[
+    ['daily_summary','📝',dc('coachPromptDaily')],
+    ['encouragement','👍',dc('coachPromptEncouragement')],
+    ['logging_habits','📋',dc('coachPromptHabits')],
+    ['goals_settings','📊',dc('coachPromptGoals')],
+    ['recommend_meal','🍽️',dc('coachPromptMeal')],
+   ];
+   const rows=prompts.map(([id,emoji,label])=>`<button type="button" class="dc-button dc-coach-action" data-coach-prompt="${id}"><span class="dc-coach-action-icon" aria-hidden="true">${emoji}</span><span class="dc-coach-action-label">${e(label)}</span>${coachChevronRight}</button>`).join('');
+   body=`<div class="dc-inset dc-coach-inset"><div class="dc-coach-greeting"><strong>${e(greeting)}</strong><p>${e(dc('coachHowCanIHelp'))}</p></div><div class="dc-coach-actions">${rows}</div></div>${b(dc('coachAdjustSettings'),'coach','dc-pill')}`;
+  }
+  return card('Nourishing Coach',body,'coach-settings','dc-coach');
+ }
+ function renderCoachCard(){
+  const existing=root.querySelector('.dc-coach');
+  if(!existing)return;
+  const tpl=document.createElement('template');
+  tpl.innerHTML=coachCardMarkup();
+  if(tpl.content.firstElementChild)existing.replaceWith(tpl.content.firstElementChild);
+ }
+ async function askCoachPrompt(promptId){
+  coachAbort?.abort();
+  const controller=new AbortController();
+  coachAbort=controller;
+  const id=++coachSerial;
+  coachState={view:'loading',prompt:promptId,response:null,feedback:null,error:null};
+  renderCoachCard();
+  try{
+   const copy=await readWriteCopy().catch(()=>null);
+   if(copy?.pending?.some(row=>row.command?.type==='coach.preferences')){
+    await flushBackgroundWrites().catch(()=>{});
+   }
+   if(!alive()||controller.signal.aborted||id!==coachSerial)return;
+   const result=await request('/api/coach/prompt',{date:date(),prompt:promptId,localHour:new Date().getHours()},controller.signal);
+   if(!alive()||controller.signal.aborted||id!==coachSerial)return;
+   coachState={view:'response',prompt:promptId,response:result,feedback:null,error:null};
+   renderCoachCard();
+  }catch(error){
+   if(!alive()||controller.signal.aborted||id!==coachSerial||error?.name==='AbortError')return;
+   coachState={view:'error',prompt:promptId,response:null,feedback:null,error:!navigator.onLine?dc('coachUnavailableOffline'):error.message};
+   renderCoachCard();
+  }
+ }
  function render(){
   destroyCharts();
   const w=data.dashboard.widgets,p=data.preferences,c=data.capture.cards,weight=data.weight,change=weight.records.length?weight.records.at(-1).value-weight.records[0].value:null;
   const streak=c.streaks??data.streaks;
   const visibleHealth={...(w.glucose&&data.health?.glucose?{glucose:data.health.glucose}:{}),...(w.cycle&&data.health?.cycle?{cycle:data.health.cycle}:{})};
-  root.innerHTML=`<section class="cloud-dashboard"><div class="dc-ptr" aria-live="polite" hidden><span class="dc-ptr-icon" aria-hidden="true">↻</span><span class="dc-ptr-label"></span></div><div class="dc-dashboard"><p data-dashboard-status class="dc-status" role="alert"></p>${p.newsVisible?newsCardsMarkup(parseNewsfeed(data.news)):''}${w.nutrition?summaryMarkup(data):''}${w.coach&&onCoach?card('Nourishing Coach',`<div class="dc-inset">${e(dc('coachAbout'))}</div>${b(t('discover.getStarted'),'coach','dc-pill')}`,null,'dc-coach'):''}${w.streaks&&streak?card(message('streak.title'),`<div class="dc-streak-frame"><div class="dc-streak">${ib('share',t('discover.shareStreak'),'share-streak')}<div class="dc-badge">${icon('calendar_month')}</div><strong>${streak.current}</strong><p>${t('discover.streak.dayStreak')}</p><p>${streak.current?message('streak.keep'):message('streak.begin')}</p></div></div>`,'streak-stats'):''}${w.energy?card(message('title.energy',{unit:data.unit}),chartMarkup('energy',energyLegend()),'energy'):''}${p.weightGoalVisible?card(t('discover.weight.goal'),`<div class="dc-inset"><div class="dc-badge">${icon('weight')}</div><strong>${e(message('weight.'+data.goal.mode))}</strong><p>${number(data.goal.value)} ${e(data.goal.unit)}</p></div>${onWeight?b(message('weight.log'),'weight-log','dc-pill'):''}`,null,'dc-weight-goal'):''}${w.weight?card(message('weight.change',{value:number(change),unit:weight.unit}),chartMarkup('weight',weightLegend()),'weight'):''}${w.fasting&&p.fastingEnabled&&c.fasting?fastingCard():''}${w.sleep&&c.sleep?sleepCard(c.sleep,language,p.sleepPrompt&&onConnect):''}${w.sleep&&p.sleepPromotion&&onConnect?card('',`<div class="dc-badge">${icon('bedtime')}</div><div><h2>${t('discover.sleep.eatSmarter')}<br>${t('discover.sleep.sleepBetter')}</h2><p>${t('discover.sleep.promotion')}</p>${b(t('discover.getStarted'),'connect','dc-link')}</div>${ib('close',t('discover.sleep.dismissPromotion'),'dismiss-sleep-promo')}`,null,'dc-connect-promo'):''}${dashboardHealthCardsMarkup(visibleHealth)}${data.pinnedCharts.cards.map(card=>chartCardMarkup(card,{pinned:true})).join('')}</div></section>`;
-  root.querySelector('.cloud-dashboard').onclick=event=>{const chartId=event.target.closest('[data-chart-open]')?.dataset.chartOpen;if(chartId){const ui={show,header,content,close,onChange,afterSave:()=>load({fresh:true,silent:true}),onEditor:editor=>{chartDetail=editor;}};if(chartId==='cgm'){cgmDetail?.dispose();cgmDetail=mountCgmDetail(data.pinnedCharts,ui);return;}chartDetail?.dispose();chartDetail=mountChartDetail(data.pinnedCharts,chartId,ui);return;}const action=event.target.closest('[data-discover]')?.dataset.discover;if(action)void actionHandler(action).catch(error=>failure(error));};
+  root.innerHTML=`<section class="cloud-dashboard"><div class="dc-ptr" aria-live="polite" hidden><span class="dc-ptr-icon" aria-hidden="true">↻</span><span class="dc-ptr-label"></span></div><div class="dc-dashboard"><p data-dashboard-status class="dc-status" role="alert"></p>${p.newsVisible?newsCardsMarkup(parseNewsfeed(data.news)):''}${w.nutrition?summaryMarkup(data):''}${w.coach&&onCoach?coachCardMarkup():''}${w.streaks&&streak?card(message('streak.title'),`<div class="dc-streak-frame"><div class="dc-streak">${ib('share',t('discover.shareStreak'),'share-streak')}<div class="dc-badge">${icon('calendar_month')}</div><strong>${streak.current}</strong><p>${t('discover.streak.dayStreak')}</p><p>${streak.current?message('streak.keep'):message('streak.begin')}</p></div></div>`,'streak-stats'):''}${w.energy?card(message('title.energy',{unit:data.unit}),chartMarkup('energy',energyLegend()),'energy'):''}${p.weightGoalVisible?card(t('discover.weight.goal'),`<div class="dc-inset"><div class="dc-badge">${icon('weight')}</div><strong>${e(message('weight.'+data.goal.mode))}</strong><p>${number(data.goal.value)} ${e(data.goal.unit)}</p></div>${onWeight?b(message('weight.log'),'weight-log','dc-pill'):''}`,null,'dc-weight-goal'):''}${w.weight?card(message('weight.change',{value:number(change),unit:weight.unit}),chartMarkup('weight',weightLegend()),'weight'):''}${w.fasting&&p.fastingEnabled&&c.fasting?fastingCard():''}${w.sleep&&c.sleep?sleepCard(c.sleep,language,p.sleepPrompt&&onConnect):''}${w.sleep&&p.sleepPromotion&&onConnect?card('',`<div class="dc-badge">${icon('bedtime')}</div><div><h2>${t('discover.sleep.eatSmarter')}<br>${t('discover.sleep.sleepBetter')}</h2><p>${t('discover.sleep.promotion')}</p>${b(t('discover.getStarted'),'connect','dc-link')}</div>${ib('close',t('discover.sleep.dismissPromotion'),'dismiss-sleep-promo')}`,null,'dc-connect-promo'):''}${dashboardHealthCardsMarkup(visibleHealth)}${data.pinnedCharts.cards.map(card=>chartCardMarkup(card,{pinned:true})).join('')}</div></section>`;
+  root.querySelector('.cloud-dashboard').onclick=event=>{
+   const coachPrompt=event.target.closest('[data-coach-prompt]')?.dataset.coachPrompt;
+   if(coachPrompt){void askCoachPrompt(coachPrompt);return;}
+   if(event.target.closest('[data-coach-back]')){coachAbort?.abort();coachAbort=null;coachSerial++;coachState={view:'menu',prompt:null,response:null,feedback:null,error:null};renderCoachCard();return;}
+   if(event.target.closest('[data-coach-retry]')){if(coachState.prompt)void askCoachPrompt(coachState.prompt);return;}
+   const fb=event.target.closest('[data-coach-feedback]')?.dataset.coachFeedback;
+   if(fb){coachState={...coachState,feedback:coachState.feedback===fb?null:fb};renderCoachCard();return;}
+   const chartId=event.target.closest('[data-chart-open]')?.dataset.chartOpen;if(chartId){const ui={show,header,content,close,onChange,afterSave:()=>load({fresh:true,silent:true}),onEditor:editor=>{chartDetail=editor;}};if(chartId==='cgm'){cgmDetail?.dispose();cgmDetail=mountCgmDetail(data.pinnedCharts,ui);return;}chartDetail?.dispose();chartDetail=mountChartDetail(data.pinnedCharts,chartId,ui);return;}const action=event.target.closest('[data-discover]')?.dataset.discover;if(action)void actionHandler(action).catch(error=>failure(error));
+  };
   pinnedPlots=mountChartPlots(root,data.pinnedCharts);void drawDashboardCharts.call(chartContext(),root);clearInterval(clockTimer);clockTimer=setInterval(()=>{if(!data?.capture?.cards?.fasting)return;const label=root.querySelector('[data-fast-clock]');if(label){const timing=fastingTiming();label.textContent=fastText(timing);const progress=root.querySelector('[data-fast-progress]');if(progress)progress.value=Math.min(100,timing.progressPercent);}const next=root.querySelector('[data-next-fast]');if(next&&data.upcoming)next.textContent=nextFastText();},1000);
  }
  function modal(title,html){show(`${header(title)}<div class="dashboard-panel">${html}<p data-dashboard-status class="sheet-message" role="alert"></p></div>`);return content.querySelector('.dashboard-panel');}
@@ -325,7 +401,7 @@ export function mountDashboard({root,date,show,close,header,content,onChange,onR
   const host=modal(title,`<form class="entry-form"><label class="field-row"><span>${t('discover.title.date-range')}</span><select name="range" aria-label="${t('discover.title.date-range')}">${ranges.map(([value,label])=>option(value,message('range.'+value),p[key])).join('')}</select></label><div data-custom-range ${p[key]==='custom'?'':'hidden'}><label class="field-row"><span>${t('recordCleanup.from')}</span><input type="date" name="from" aria-label="${t('recordCleanup.from')}" value="${e(from)}" required></label><label class="field-row"><span>${t('recordCleanup.to')}</span><input type="date" name="to" aria-label="${t('recordCleanup.to')}" value="${e(to)}" required></label></div>${kind==='edit-report'?`<label class="field-row"><span>${message('summary.widget')}</span><select name="widget" aria-label="${message('summary.widget')}">${editWidgets.map(value=>option(value,summaryWidgetLabel(value),p.reportWidget)).join('')}</select></label>`:kind==='report-period'?'':kind==='energy'?`<label class="field-row"><span>${t('chartControls.show')}</span><select name="show" aria-label="${t('chartControls.show')}">${['Consumed','Expenditure','Balance'].map(value=>option(value,message('energy.'+value),p.energyShow)).join('')}</select></label>`:`<label class="field-row"><span>${message('weight.goalTarget')}</span><input type="checkbox" name="target" ${p.weightTarget?'checked':''}></label><label class="field-row"><span>${message('weight.zoom')}</span><input type="checkbox" name="zoom" ${p.weightZoom?'checked':''}></label>`}<footer class="entry-actions"><button class="primary">${t('common.save')}</button></footer></form>`);
   const form=host.querySelector('form');form.elements.range.onchange=()=>host.querySelector('[data-custom-range]').hidden=form.elements.range.value!=='custom';form.onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form)),patch={[key]:values.range,...(values.range==='custom'?{customFrom:values.from,customTo:values.to}:{}),...(kind==='report-period'?{}:kind==='edit-report'?{reportWidget:values.widget}:kind==='energy'?{energyShow:values.show}:{weightTarget:form.elements.target.checked,weightZoom:form.elements.zoom.checked})};if(await save('dashboard.preferences',{patch},host)){close();if(pendingRender&&data){pendingRender=false;render();}if(pendingRefresh){pendingRefresh=false;void load({fresh:true,silent:true});}}};
  }
- async function actionHandler(action){if(action.startsWith('health-')&&onHealth)return onHealth(action.slice(7));if(action.startsWith('health-'))return openDashboardHealthCard(action.slice(7),data.health,{show,header,content,onDiary,close});if(action==='share-streak')openStreakShare(data.capture.cards.streaks??data.streaks,{show,header,content,language});else if(action==='settings')settings();else if(action==='newsfeed')return openDashboardNews({show,close,content,date,news:data?.news});else if(action==='switch-report'){const nextMode=nextWidget(data.summary.widget);if(await save('dashboard.preferences',{patch:{reportWidget:nextMode}},root)&&alive())root.querySelector('[data-discover=switch-report]')?.focus({preventScroll:true});}else if(['energy','weight','edit-report','report-period'].includes(action))rangeSettings(action);else if(action==='streak-stats')streakStats();else if(action==='streak-settings')streakSettings();else if(action==='sleep-data')modal(t('measurementCatalog.metric.sleep'),discoverSleepDetails(data.capture.cards.sleep,language));else if(action==='dismiss-sleep')await save('dashboard.preferences',{patch:{sleepPrompt:false}},root);else if(action==='dismiss-sleep-promo')await save('dashboard.preferences',{patch:{sleepPromotion:false}},root);else if(action==='report')onReport?.();else if(['fasting','new-fast','end-fast','start-now','edit-active-fast','edit-fast-start','edit-fast-goal'].includes(action))onFasting?.(action,data.capture.cards.fasting?.active?.id);else if(action==='weight-log')onWeight?.();else if(action==='connect')onConnect?.();else if(action==='coach')onCoach?.();}
+ async function actionHandler(action){if(action.startsWith('health-')&&onHealth)return onHealth(action.slice(7));if(action.startsWith('health-'))return openDashboardHealthCard(action.slice(7),data.health,{show,header,content,onDiary,close});if(action==='share-streak')openStreakShare(data.capture.cards.streaks??data.streaks,{show,header,content,language});else if(action==='settings')settings();else if(action==='newsfeed')return openDashboardNews({show,close,content,date,news:data?.news});else if(action==='switch-report'){const nextMode=nextWidget(data.summary.widget);if(await save('dashboard.preferences',{patch:{reportWidget:nextMode}},root)&&alive())root.querySelector('[data-discover=switch-report]')?.focus({preventScroll:true});}else if(['energy','weight','edit-report','report-period'].includes(action))rangeSettings(action);else if(action==='streak-stats')streakStats();else if(action==='streak-settings')streakSettings();else if(action==='sleep-data')modal(t('measurementCatalog.metric.sleep'),discoverSleepDetails(data.capture.cards.sleep,language));else if(action==='dismiss-sleep')await save('dashboard.preferences',{patch:{sleepPrompt:false}},root);else if(action==='dismiss-sleep-promo')await save('dashboard.preferences',{patch:{sleepPromotion:false}},root);else if(action==='report')onReport?.();else if(['fasting','new-fast','end-fast','start-now','edit-active-fast','edit-fast-start','edit-fast-goal'].includes(action))onFasting?.(action,data.capture.cards.fasting?.active?.id);else if(action==='weight-log')onWeight?.();else if(action==='connect')onConnect?.();else if(action==='coach'||action==='coach-settings')onCoach?.();}
 
  // Pull-to-refresh inside the Discover Dashboard tab.
  const ptrAbort=new AbortController();
@@ -380,8 +456,11 @@ export function mountDashboard({root,date,show,close,header,content,onChange,onR
    else void load({fresh:true,silent:true});
   }
  });
+ const onAccountChange=()=>{void refreshCoachName();};
+ window.addEventListener('nourishing-local-changed',onAccountChange);
+ window.addEventListener('nourishing-data-changed',onAccountChange);
  const resume=()=>{if(alive()&&document.visibilityState==='visible'&&!modalOpen()&&!ptrRefreshing)void load({silent:true});};
  document.addEventListener('visibilitychange',resume);refreshTimer=setInterval(resume,60000);
  root.innerHTML=`<p class="empty">${t('discover.loading')}</p>`;void load();
- return {reload:()=>load({fresh:true}),openSettings:settings,openNews:()=>actionHandler('newsfeed'),dispose(){disposed=true;generation++;ptrAbort.abort();stopStatus();controller?.abort();chartDetail?.dispose();cgmDetail?.dispose();detailObserver.disconnect();destroyCharts();clearInterval(clockTimer);clearInterval(refreshTimer);document.removeEventListener('visibilitychange',resume);}};
+ return {reload:()=>load({fresh:true}),openSettings:settings,openNews:()=>actionHandler('newsfeed'),dispose(){disposed=true;generation++;coachAbort?.abort();ptrAbort.abort();stopStatus();controller?.abort();chartDetail?.dispose();cgmDetail?.dispose();detailObserver.disconnect();destroyCharts();clearInterval(clockTimer);clearInterval(refreshTimer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('nourishing-local-changed',onAccountChange);window.removeEventListener('nourishing-data-changed',onAccountChange);}};
 }

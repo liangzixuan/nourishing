@@ -1,3 +1,4 @@
+import {appendShellNavigation} from './app-shell.js';
 import {guardSheetExit} from './edge-navigation.js';
 import {dc} from './discover-cloud-messages.js';
 import {nutrientDisplayName} from './report-source/public/nutrient-language.js';
@@ -142,4 +143,125 @@ export function openCoach({date,show,close,header,content,onChange=async()=>{},o
  root.closest('dialog')?.addEventListener('cancel',stepBack,{capture:true,signal:life.signal});
  window.addEventListener('nourishing-back',stepBack,{capture:true,signal:life.signal});
  void load();return {dispose,back};
+}
+
+/** Crono Coach Settings screen: instant local-first open and silent auto-save on every toggle or note edit. */
+export function openCoachSettings({show,close,content,onChange=async()=>{}}){
+ show('<section class="coach-panel coach-settings-panel" data-coach-settings></section>');
+ const root=content.querySelector('[data-coach-settings]');
+ let data=null,draft=null,disposed=false,noteTimer=null,lastSavedKey='',writeChain=Promise.resolve();
+ const life=new AbortController(),alive=()=>!disposed&&root.isConnected;
+ const observer=new MutationObserver(()=>{if(!root.isConnected)dispose();});observer.observe(content,{childList:true,subtree:true});
+ const normalize=value=>({goals:(value?.goals??'').trim(),dietaryPreferences:(value?.dietaryPreferences??'').trim(),notes:(value?.notes??'').trim()});
+ function persistNow(){
+  clearTimeout(noteTimer);noteTimer=null;
+  if(!data||!draft)return Promise.resolve();
+  const candidate=normalize(draft);
+  const key=JSON.stringify(candidate);
+  if(key===lastSavedKey)return writeChain;
+  lastSavedKey=key;
+  const projected=coachPreferencesView({settings:{coachPreferences:candidate}});
+  const prevRevision=data.preferencesRevision;
+  const nextData={...data,setupComplete:true,preferences:projected.preferences,preferencesRevision:projected.revision};
+  data=nextData;
+  const work=writeChain.then(async()=>{
+   try{
+    if(isBackgroundWritesRunning()){
+     const {ticket}=await readDeviceCache('/api/coach/preferences').catch(()=>({}));
+     if(ticket){
+      await queueCommand(nextData.revision,'coach.preferences',{preferences:projected.preferences,revision:prevRevision},{ticket,projection:{responses:{'/api/coach/preferences':nextData}}});
+      Promise.resolve().then(()=>onChange()).catch(()=>{});
+      return;
+     }
+    }
+    const result=await request('/api/workspace/command',{requestId:crypto.randomUUID(),revision:nextData.revision,type:'coach.preferences',payload:{preferences:projected.preferences,revision:prevRevision}});
+    if(result?.revision&&data)data.revision=result.revision;
+    Promise.resolve().then(()=>onChange()).catch(()=>{});
+   }catch(error){
+    if(alive()){const status=root.querySelector('[data-coach-settings-status]');if(status)status.textContent=error.message;}
+   }
+  });
+  writeChain=work.catch(()=>{});
+  return work;
+ }
+ function dispose(){
+  if(disposed)return;
+  if(noteTimer){void persistNow();}
+  disposed=true;clearTimeout(noteTimer);life.abort();unsubscribeWrites();observer.disconnect();
+ }
+ const unsubscribeWrites=onBackgroundWriteStatus(event=>{
+  if(!event.discarded||!alive())return;
+  void localCoachView().then(local=>{
+   if(!local||!alive())return;
+   data=local;draft=structuredClone(local.preferences);lastSavedKey=JSON.stringify(normalize(draft));render();
+  });
+ });
+ function render(){
+  if(!alive())return;
+  const headerHtml=`<header class="sheet-header coach-settings-header"><button type="button" class="icon-button" data-coach-settings-back aria-label="${e(t('discover.back'))}"><img src="/more-source/icons/chevron-left.svg" alt=""></button><h2 id="sheet-title">${e(dc('coachSettingsTitle'))}</h2><span aria-hidden="true"></span></header>`;
+  if(!data||!draft){
+   root.innerHTML=`${headerHtml}<div class="coach-settings-body"><p class="coach-status" role="status">${e(t('mobileOracle.loading'))}</p></div>`;
+   return;
+  }
+  const sections=[['goals',t('coach.preferencesGoals')],['dietaryPreferences',dc('coachDietaryConstraints')]].map(([key,label])=>{
+   const chosen=coachChoices(draft[key]),all=[...new Set([...data.choices[key],...chosen])];
+   return `<section class="coach-chip-section"><h3>${e(label)} <span data-coach-count="${key}">(${chosen.length||e(t('settings.none'))})</span></h3><div class="coach-chips">${all.map(value=>`<button type="button" data-choice="${key}" data-value="${e(value)}" aria-pressed="${chosen.includes(value)}">${e(choiceLabel(value))}</button>`).join('')}</div></section>`;
+  }).join('');
+  root.innerHTML=`${headerHtml}<div class="coach-settings-body"><p class="coach-settings-intro">${e(dc('coachSettingsIntro'))}</p>${sections}<section class="coach-chip-section coach-notes-card"><label for="coach-settings-notes">${e(dc('coachNotesInstructions'))}</label><textarea id="coach-settings-notes" name="notes" aria-label="${e(t('clients.notes'))}" maxlength="2000" rows="3" placeholder="${e(dc('coachNotesPlaceholder'))}">${e(draft.notes)}</textarea><small class="coach-notes-count" data-coach-notes-count>${draft.notes.length}/2000</small></section><p class="coach-status" data-coach-settings-status role="status"></p></div>`;
+  appendShellNavigation(root,original=>{void persistNow();dispose();close();original.click();});
+ }
+ async function load(){
+  render();
+  let hadLocal=false;
+  const apply=next=>{
+   if(!alive())return;
+   data=next;draft=structuredClone(next.preferences);lastSavedKey=JSON.stringify(normalize(draft));render();
+  };
+  try{
+   const cached=await readDeviceCache('/api/coach/preferences').catch(()=>({}));
+   if(cached.ticket&&cached.value===undefined){
+    const local=await localCoachView();
+    if(local&&alive()){apply(local);hadLocal=true;}
+   }
+   const next=await request('/api/coach/preferences',undefined,life.signal);
+   if(!alive())return;
+   if(hadLocal){if(data&&next?.revision)data.revision=next.revision;return;}
+   apply(next);
+  }catch(error){
+   if(alive()&&error.name!=='AbortError'&&!hadLocal){
+    const status=root.querySelector('[role=status]');if(status)status.textContent=error.message;
+   }
+  }
+ }
+ root.addEventListener('click',event=>{
+  const button=event.target.closest('button');if(!button||button.disabled)return;
+  if(button.hasAttribute('data-coach-settings-back')){void persistNow();dispose();close();return;}
+  if(button.dataset.choice&&draft){
+   const key=button.dataset.choice,val=button.dataset.value,nextPressed=button.getAttribute('aria-pressed')!=='true';
+   button.setAttribute('aria-pressed',String(nextPressed));
+   if(key==='dietaryPreferences'&&nextPressed){
+    for(const other of root.querySelectorAll('[data-choice="dietaryPreferences"]')){
+     if(other===button)continue;
+     if(val==='None'||other.dataset.value==='None')other.setAttribute('aria-pressed','false');
+    }
+   }
+   draft[key]=updateCoachChoices(draft[key],[...root.querySelectorAll(`[data-choice="${key}"][aria-pressed=true]`)].map(node=>node.dataset.value));
+   const countEl=root.querySelector(`[data-coach-count="${key}"]`);
+   if(countEl)countEl.textContent='('+(coachChoices(draft[key]).length||t('settings.none'))+')';
+   void persistNow();
+  }
+ },{signal:life.signal});
+ root.addEventListener('input',event=>{
+  if(event.target.name!=='notes'||!draft)return;
+  draft.notes=event.target.value;
+  const count=root.querySelector('[data-coach-notes-count]');
+  if(count)count.textContent=`${draft.notes.length}/2000`;
+  clearTimeout(noteTimer);
+  noteTimer=setTimeout(()=>void persistNow(),500);
+ },{signal:life.signal});
+ root.addEventListener('focusout',event=>{
+  if(event.target.name==='notes')void persistNow();
+ },{signal:life.signal});
+ void load();
+ return {dispose,back(){void persistNow();dispose();close();return true;}};
 }

@@ -791,7 +791,27 @@ const rows=[
 ["suggestFood", "Suggest food", "Suggérer des aliments", "Lebensmittel vorschlagen", "Sugerir alimentos"],
 ["pullToRefresh", "Pull down to refresh", "Tirer pour actualiser", "Zum Aktualisieren nach unten ziehen", "Puxe para atualizar"],
 ["releaseToRefresh", "Release to refresh", "Relâcher pour actualiser", "Zum Aktualisieren loslassen", "Solte para atualizar"],
-["refreshing", "Refreshing…", "Actualisation…", "Wird aktualisiert…", "Atualizando…"]
+["refreshing", "Refreshing…", "Actualisation…", "Wird aktualisiert…", "Atualizando…"],
+["coachGreeting", "Hi {{name}}!", "Bonjour {{name}} !", "Hallo {{name}}!", "Olá, {{name}}!"],
+["coachGreetingFallback", "Hi!", "Bonjour !", "Hallo!", "Olá!"],
+["coachHowCanIHelp", "How can I help?", "Comment puis-je vous aider ?", "Wie kann ich helfen?", "Como posso ajudar?"],
+["coachPromptDaily", "Daily Nourishing Coach summary", "Résumé quotidien Nourishing Coach", "Tägliche Nourishing-Coach-Zusammenfassung", "Resumo diário do Nourishing Coach"],
+["coachPromptEncouragement", "Give encouragement", "Encouragement", "Motivation geben", "Dar incentivo"],
+["coachPromptHabits", "Review logging habits", "Analyser mes habitudes de suivi", "Protokollier-Gewohnheiten prüfen", "Revisar hábitos de registro"],
+["coachPromptGoals", "Analyze goals & settings", "Analyser objectifs et paramètres", "Ziele und Einstellungen analysieren", "Analisar metas e configurações"],
+["coachPromptMeal", "Recommend a meal", "Recommander un repas", "Eine Mahlzeit empfehlen", "Recomendar uma refeição"],
+["coachAdjustSettings", "Adjust Settings", "Modifier les paramètres", "Einstellungen anpassen", "Ajustar configurações"],
+["coachSettingsTitle", "Nourishing Coach Settings", "Paramètres Nourishing Coach", "Nourishing-Coach-Einstellungen", "Configurações do Nourishing Coach"],
+["coachSettingsIntro", "Select your goals and dietary restrictions and Nourishing Coach will give you expert guidance and support.", "Sélectionnez vos objectifs et restrictions alimentaires pour que Nourishing Coach vous conseille.", "Wähle deine Ziele und Ernährungsbeschränkungen, damit Nourishing Coach dich gezielt unterstützen kann.", "Selecione suas metas e restrições alimentares para que o Nourishing Coach ofereça orientação personalizada."],
+["coachDietaryConstraints", "Dietary constraints", "Restrictions alimentaires", "Ernährungsbeschränkungen", "Restrições alimentares"],
+["coachNotesPlaceholder", "e.g. Please notify me if I am under my fiber target", "p. ex. Préviens-moi si je manque de fibres", "z. B. Benachrichtige mich, wenn ich unter meinem Ballaststoffziel liege", "Ex.: Avise-me se eu estiver abaixo da meta de fibras"],
+["coachGoBack", "Go back", "Retour", "Zurück", "Voltar"],
+["coachHelpful", "Was this helpful?", "Cela vous a-t-il aidé ?", "War das hilfreich?", "Isso foi útil?"],
+["coachHelpfulYes", "Yes, helpful", "Oui, utile", "Ja, hilfreich", "Sim, útil"],
+["coachHelpfulNo", "No, not helpful", "Non, pas utile", "Nein, nicht hilfreich", "Não, não foi útil"],
+["coachHelpfulThanks", "Thanks for your feedback!", "Merci pour votre retour !", "Danke für dein Feedback!", "Obrigado pelo feedback!"],
+["coachThinking", "Thinking…", "Réflexion…", "Wird geladen…", "Pensando…"],
+["coachUnavailableOffline", "Reconnect to ask Nourishing Coach.", "Reconnectez-vous pour consulter Nourishing Coach.", "Verbinde dich erneut, um Nourishing Coach zu fragen.", "Reconecte-se para consultar o Nourishing Coach."]
 ];
 export const discoverMessages=Object.fromEntries(['en','fr','de','pt-BR'].map((language,i)=>[language,Object.fromEntries(rows.map(([key,...values])=>[key,values[i]]))]));
 export const dc=createUITranslator(discoverMessages);

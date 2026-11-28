@@ -5,7 +5,7 @@ import {createDiscoverMotion} from './discover-motion.js';
 import {t} from './app-language.js';
 import {mountMobileReport} from './report-mobile.js';
 import {openGlucose,openCycle} from './health-controls.js';
-import {openCoach} from './coach.js';
+import {openCoachSettings} from './coach.js';
 import {discoverHeader} from './app-shell.js';
 import {mountDashboard,openDashboardNews} from './dashboard.js';
 import {mountRecordEditor} from './records.js';
@@ -79,7 +79,7 @@ export function mountNutrition({page,headerRoot,date,show,close,header,content,o
      firstRender=false;
     }
    };
-   dashboard=mountDashboard({root:panel,date,show,close,header,content,onChange,onDiary,onReady:dashboardReady,onHealth:kind=>(kind==='glucose'?openGlucose:openCycle)({date,show,close,header,content,onChange}),onCoach:()=>openCoach({date,show,close,header,content,onChange,onReport:day=>{reportOptions={...reportOptions,from:day,to:day,dayFilter:'all'};tab='report';data=undefined;discover();},onSuggest}),onReport:()=>select('report'),onFasting:(intent='fasting',activeId)=>{if(intent==='fasting'){tab=intent;discover();return;}fasting?.dispose();const action={'new-fast':'new','end-fast':'end'}[intent]??intent;fasting=openFastingAction({page:panel,initialAction:action,activeId,onChange:async()=>{await onChange();await dashboard?.reload();panel.querySelector('[data-discover="'+intent+'"]')?.focus({preventScroll:true});}});},onWeight:()=>mountRecordEditor({kind:'biometric',initialSelection:{selection:{kind:'catalog',id:'weight'},unit:null},date:date(),show,close,header,content,onChange:async()=>{await onChange();await dashboard?.reload();}})});return ready;
+   dashboard=mountDashboard({root:panel,date,show,close,header,content,onChange,onDiary,onReady:dashboardReady,onHealth:kind=>(kind==='glucose'?openGlucose:openCycle)({date,show,close,header,content,onChange}),onCoach:()=>openCoachSettings({show,close,content,onChange}),onReport:()=>select('report'),onFasting:(intent='fasting',activeId)=>{if(intent==='fasting'){tab=intent;discover();return;}fasting?.dispose();const action={'new-fast':'new','end-fast':'end'}[intent]??intent;fasting=openFastingAction({page:panel,initialAction:action,activeId,onChange:async()=>{await onChange();await dashboard?.reload();panel.querySelector('[data-discover="'+intent+'"]')?.focus({preventScroll:true});}});},onWeight:()=>mountRecordEditor({kind:'biometric',initialSelection:{selection:{kind:'catalog',id:'weight'},unit:null},date:date(),show,close,header,content,onChange:async()=>{await onChange();await dashboard?.reload();}})});return ready;
   }
  }
  function renderReport(panel){

@@ -406,6 +406,14 @@ function registerHealthAndSharingRoutes(add) {
       return json(200, await api.coachAnswer(secret, body));
     },
   });
+  add('POST', '/api/coach/prompt', {
+    auth: 'prebody',
+    noSearch: 'Invalid Coach request.',
+    handler: async ({api, secret, body, req, json}) => {
+      fields(body, ['date', 'prompt', 'localHour']);
+      return json(200, await api.coachPrompt(secret, body, req.signal));
+    },
+  });
 }
 
 function registerImportAndPhotoRoutes(add) {

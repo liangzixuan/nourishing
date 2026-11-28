@@ -27,10 +27,11 @@ import {nutrientDetail, reportNutrientDetail} from './nutrient-detail.mjs';
 import {diaryToolsReview, diaryEnergy} from './diary-tools.mjs';
 import {printReportOptions, previewPrintReport} from './print-report.mjs';
 import {lookupBarcode, searchBranded, previewBarcode, validateBarcodeLookup, validateBrandedSearch} from './barcode.mjs';
-import {takeBrandedBudget, takePhotoAnalyzeBudget, takeRecipeImportBudget} from './provider-budget.mjs';
+import {takeBrandedBudget, takePhotoAnalyzeBudget, takeRecipeImportBudget, takeCoachPromptBudget} from './provider-budget.mjs';
 import {entryAdjustmentView, previewEntryAdjustment} from './entry-adjustments.mjs';
 import {exportLibraryItem, previewSharedImport, previewFoodPrint} from './library-sharing.mjs';
 import {coachView, coachAnswer} from './coach-view.mjs';
+import {createCloudCoach} from './cloud-coach.mjs';
 import {dashboardView} from './dashboard-view.mjs';
 import {libraryToolsView} from './library-tools.mjs';
 import {createBackupStore} from './backup-store.mjs';
@@ -609,6 +610,21 @@ function buildDiaryAndViewMethods(ctx) {
     cycleRemovalPreview: (secret, input) => readView(secret, state => previewCycleRemoval(state, input)),
     coachPreferences: secret => readView(secret, coachView),
     coachAnswer: (secret, input) => readView(secret, state => coachAnswer(state, input)),
+    coachPrompt: async (secret, input, signal) => {
+      const {owner, repository} = await data(secret);
+      await takeCoachPromptBudget(new TablesDB(elevated()), {database: ctx.config.database, owner});
+      const [account, state, calendar] = await Promise.all([
+        resolveAccount(secret),
+        readStateEnsured(owner, repository),
+        calendarContext(secret, owner),
+      ]);
+      return createCloudCoach().respond(state, input, {
+        firstName: account?.name ?? '',
+        now: new Date(calendar.asOf),
+        timeZone: calendar.timeZone,
+        signal,
+      });
+    },
     dashboard: async (secret, date) => {
       const {owner, repository} = await data(secret);
       const [state, context] = await Promise.all([readStateEnsured(owner, repository), calendarContext(secret, owner)]);

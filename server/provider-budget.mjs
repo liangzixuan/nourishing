@@ -96,3 +96,17 @@ export async function takeRecipeImportBudget(db, {database, owner, now = Date.no
     now,
   });
 }
+
+export async function takeCoachPromptBudget(db, {database, owner, now = Date.now()}) {
+  return takeProviderBudget(db, {
+    database,
+    owner,
+    provider: 'gemini-coach',
+    operation: 'prompt',
+    ownerLimit: 30,
+    globalLimit: 120,
+    windowMs: 10 * 60_000,
+    message: 'Too many Coach requests. Try again in a few minutes.',
+    now,
+  });
+}
