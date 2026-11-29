@@ -1,22 +1,18 @@
-import {CHROME_EXECUTABLE} from './_chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFileSync,readdirSync,mkdirSync} from 'node:fs';
-import {chromium} from 'playwright-core';
-import {createWebHandler} from '../server/http.mjs';
+import {mkdirSync} from 'node:fs';
 import {editAccount} from '../server/account-edit.mjs';
-import {barcodeAssets} from '../scripts/package-barcode-assets.mjs';
+import {startTestBrowserApp} from './fixtures/browser-harness.mjs';
 test('Account rows edit identity, clear credentials, cancel and reconcile uncertain outcomes under production CSP',async()=>{
- let origin,handler,browser,failRead=false,lose=false,failPassword=false,password='old-password',updates=0,verifications=0,user={$id:'fixture',name:'Fixture',email:'fixture@example.com',emailVerification:true};
+ let failRead=false,lose=false,failPassword=false,password='old-password',updates=0,verifications=0,user={$id:'fixture',name:'Fixture',email:'fixture@example.com',emailVerification:true};
  const identity=()=>({id:user.$id,name:user.name,email:user.email,emailVerified:user.emailVerification,profile:{timeZone:'UTC',units:'metric'}}),fail=code=>{throw Object.assign(Error('PRIVATE_PROVIDER_DETAIL'),{code});};
  const account={updateName:async({name})=>{user.name=name;return user;},updateEmail:async({email,password:value})=>{if(value!==password)fail(401);if(email==='taken@example.com')fail(409);user.email=email;user.emailVerification=false;return user;},updatePassword:async({password:value,oldPassword})=>{if(oldPassword!==password)fail(401);password=value;return user;}};
  let confirmations=0;
  const service={reauthenticateAccount:async(secret,owner,value)=>{assert.equal(secret,'fixture');assert.equal(owner,user.$id);confirmations++;if(value!==password)fail(401);},current:async()=>{if(failRead)throw {code:503};return identity();},display:async()=>({settings:{theme:'dark'}}),updateProfile:async()=>({timeZone:'UTC',units:'metric'}),requestVerification:async()=>{verifications++;},updateAccount:async(secret,input)=>{assert.equal(secret,'fixture');updates++;const result=await editAccount(account,input);if(lose||failPassword){lose=false;failPassword=false;throw {code:503};}return result;}};
- const assets=new Map((await barcodeAssets()).map(asset=>['/'+asset.path,asset]));function visit(dir,prefix=''){for(const entry of readdirSync(dir,{withFileTypes:true})){if(entry.isDirectory())visit(dir+'/'+entry.name,prefix+'/'+entry.name);else assets.set(prefix+'/'+entry.name,{body:readFileSync(dir+'/'+entry.name),type:entry.name.endsWith('.css')?'text/css':/\.m?js$/.test(entry.name)?'text/javascript':entry.name.endsWith('.svg')?'image/svg+xml':entry.name.endsWith('.html')?'text/html':'application/octet-stream'});}}visit('public');assets.set('/',assets.get('/index.html'));
- const server=createServer(async(req,res)=>{const result=await handler(new Request(origin+req.url,{method:req.method,headers:req.headers,...(req.method==='GET'?{}:{body:req,duplex:'half'})}));res.writeHead(result.status,Object.fromEntries(result.headers));res.end(Buffer.from(await result.arrayBuffer()));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin='http://127.0.0.1:'+server.address().port;handler=createWebHandler({config:{origin},service,assets});
+ const app=await startTestBrowserApp({service,csp:true});
+ const {page,base:origin,errors}=app;
  try{
-  browser=await chromium.launch({executablePath:CHROME_EXECUTABLE,headless:true});const page=await browser.newPage({viewport:{width:412,height:915},extraHTTPHeaders:{Cookie:'__Host-nourishing_session=fixture'}}),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.csp=[];document.addEventListener('securitypolicyviolation',e=>window.csp.push(e.violatedDirective));});await page.goto(origin+'/account');
+  await page.goto(origin+'/account');
   const dialog=()=>page.locator('.account-edit-dialog'),open=async kind=>{await page.locator('[data-account-edit='+kind+']').click();await dialog().waitFor();},save=()=>dialog().getByRole('button',{name:'Save',exact:true}).click(),closed=()=>dialog().waitFor({state:'detached'}),status=()=>dialog().locator('[data-edit-status]');
   await open('name');await dialog().getByLabel('Name',{exact:true}).fill('Discard');await page.keyboard.press('Escape');await closed();assert.equal(updates,0);assert.equal(await page.locator('[data-account-edit=name]').evaluate(el=>el===document.activeElement),true);
   await open('name');await dialog().getByLabel('Name',{exact:true}).fill('Updated');await save();await closed();await page.getByText('Updated',{exact:true}).waitFor();assert.equal(user.name,'Updated');assert.equal(await page.locator('#notice').textContent(),'');
@@ -49,5 +45,5 @@ test('Account rows edit identity, clear credentials, cancel and reconcile uncert
   assert.ok(await dialog().evaluate(d=>d.scrollWidth<=d.clientWidth&&d.getBoundingClientRect().width<=innerWidth));
   assert.equal(await dialog().getByLabel('Current password').isVisible(),true);await cancel();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.csp),[]);
- }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+ }finally{await app.close();}
 });

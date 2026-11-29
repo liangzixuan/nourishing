@@ -1,29 +1,32 @@
-import {CHROME_EXECUTABLE} from './_chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {chromium} from 'playwright-core';
 import sharp from 'sharp';
 import {buildOfflineAssets} from '../scripts/package-offline-assets.mjs';
 import {pwaFixtureAssets} from './fixtures/pwa-assets.mjs';
-import {createWebHandler} from '../server/http.mjs';
-import {initialState} from '../server/domain/workspace.mjs';
-import {createDataRepository} from '../server/data-repository.mjs';
-import {diaryStoreFixture} from './fixtures/diary-store.mjs';
-import {dashboardView} from '../server/dashboard-view.mjs';
-import {chartSurfaceView} from '../server/dashboard-pinned-charts.mjs';
-import {reportView} from '../server/nutrition-views.mjs';
+import {createWorkspaceTestService,startTestBrowserApp} from './fixtures/browser-harness.mjs';
 
 async function fixture({updates=false}={}){
  const manifest=updates?await buildOfflineAssets():null;let releaseVersion=0,assetHold=null,releaseAsset,assetHits=0;
- const state=initialState(),data=diaryStoreFixture(state),repository=createDataRepository(data.db,'fixture'),clock={now:new Date(),timeZone:'UTC'};
- let hold=null,denied=false,omitDocumentCookie=false,base,handle;
+ let hold=null,denied=false,omitDocumentCookie=false,release;
  const names={alice:'Alice Example',bob:'Bob Example'},identity=id=>({id,name:names[id],email:id+'@example.com',emailVerified:true,profile:{timeZone:'UTC',units:'metric'}});
- const service={current:async secret=>{await hold;if(denied)throw {code:401};return identity(secret);},display:async()=>({settings:{theme:'dark'}}),reauthenticateAccount:async()=>{},updateAccount:async(id,input)=>{names[id]=input.name;return {ok:true,account:identity(id)};},readDiary:async(_,day)=>repository.diary(day,clock),dashboard:async(_,date)=>dashboardView(state,{date},clock),charts:async(_,input)=>chartSurfaceView(state,input,clock),nutritionReport:async(_,input)=>reportView(state,input,clock),snapshots:async()=>({items:[]})};
+ const ws=createWorkspaceTestService({overrides:{
+  current:async secret=>{await hold;if(denied)throw {code:401};return identity(secret);},
+  display:async()=>({settings:{theme:'dark'}}),
+  offlineSnapshot:undefined,
+  reauthenticateAccount:async()=>{},
+  updateAccount:async(id,input)=>{names[id]=input.name;return {ok:true,account:identity(id)};},
+ }});
  const assets=await pwaFixtureAssets();
- const server=createServer(async(req,res)=>{if(updates&&req.url==='/offline-assets.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end('self.NOURISHING_OFFLINE='+JSON.stringify({...manifest,cache:manifest.cache+'-test-'+releaseVersion})+';');}if(updates&&req.url==='/diary-bundle.js'){assetHits++;await assetHold;}const requestHeaders={...req.headers};if(omitDocumentCookie&&req.url==='/diary')delete requestHeaders.cookie;const response=await handle(new Request(base+req.url,{method:req.method,headers:requestHeaders,...(req.method==='GET'?{}:{body:req,duplex:'half'})}));res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));});await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;handle=createWebHandler({config:{origin:base},service,assets});
- const browser=await chromium.launch({executablePath:CHROME_EXECUTABLE,headless:true}),context=await browser.newContext({viewport:{width:412,height:915},isMobile:true,hasTouch:true,extraHTTPHeaders:{Cookie:'__Host-nourishing_session=alice'}}),page=await context.newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
- let release;return {page,context,base,errors,manifest,update(){releaseVersion++;},holdAsset(){assetHold=new Promise(r=>releaseAsset=r);},releaseAsset(){releaseAsset?.();assetHold=null;},assetHits:()=>assetHits,omitDocumentCookie(){omitDocumentCookie=true;},hold(){hold=new Promise(r=>release=r);},release(){release?.();hold=null;},deny(){denied=true;},close:async()=>{releaseAsset?.();release?.();await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}};
+ const app=await startTestBrowserApp({
+  service:ws.service,assets,isMobile:true,hasTouch:true,cookie:'__Host-nourishing_session=alice',timeout:8000,
+  beforeRequest:async(req,res)=>{
+   if(updates&&req.url==='/offline-assets.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});res.end('self.NOURISHING_OFFLINE='+JSON.stringify({...manifest,cache:manifest.cache+'-test-'+releaseVersion})+';');return true;}
+   if(updates&&req.url==='/diary-bundle.js'){assetHits++;await assetHold;}
+   if(omitDocumentCookie&&req.url==='/diary')delete req.headers.cookie;
+   return false;
+  },
+ });
+ return {page:app.page,context:app.context,base:app.base,errors:app.errors,manifest,update(){releaseVersion++;},holdAsset(){assetHold=new Promise(r=>releaseAsset=r);},releaseAsset(){releaseAsset?.();assetHold=null;},assetHits:()=>assetHits,omitDocumentCookie(){omitDocumentCookie=true;},hold(){hold=new Promise(r=>release=r);},release(){release?.();hold=null;},deny(){denied=true;},close:async()=>{releaseAsset?.();release?.();await app.close();}};
 }
 
 test('saved diary renders before delayed session revalidation, while changed and revoked sessions cannot retain it',async()=>{

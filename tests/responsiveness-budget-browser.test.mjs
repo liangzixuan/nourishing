@@ -1,36 +1,19 @@
-import {CHROME_EXECUTABLE} from './_chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFileSync, existsSync} from 'node:fs';
-import {resolve, extname} from 'node:path';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {compactFoodSource} from '../server/domain/catalog-source.mjs';
 import {foodSourceFacts} from '../server/domain/food-catalog-identity.mjs';
 import {contentDigest} from '../server/domain/content-digest.mjs';
 import {buildClientNutritionPack} from '../server/client-nutrition-pack.mjs';
-import {chromium} from 'playwright-core';
 import {signPhotoReview,verifyPhotoReview} from '../server/cloud-photo.mjs';
 import {normalizePhoto} from '../server/domain/photo-images.mjs';
 import {randomBytes} from 'node:crypto';
-import {barcodeAssets} from '../scripts/package-barcode-assets.mjs';
-import {createWebHandler} from '../server/http.mjs';
 import {initialState, act, previewDiaryItem} from '../server/domain/workspace.mjs';
 import {applyWorkspaceCommand,captureActionFoods} from '../server/workspace-commands.mjs';
-import {createDataRepository} from '../server/data-repository.mjs';
-import {diaryStoreFixture} from './fixtures/diary-store.mjs';
-import {dashboardView} from '../server/dashboard-view.mjs';
-import {chartSurfaceView} from '../server/dashboard-pinned-charts.mjs';
-import {reportView, targetView} from '../server/nutrition-views.mjs';
-import {targetPolicyView, previewTargetPolicy} from '../server/target-policy-view.mjs';
-import {displayView} from '../server/display-settings.mjs';
-import {profileSettingsView} from '../server/profile-settings.mjs';
-import {fastingView} from '../server/fasting.mjs';
-import {repeatView} from '../server/repeat-view.mjs';
-import {libraryView, libraryItem} from '../server/library-view.mjs';
-import {favoriteView} from '../server/library-extras.mjs';
-import {offlineSnapshot as projectOfflineSnapshot} from '../server/offline.mjs';
 import {digest,rowId} from '../server/data-codec.mjs';
+import {createWorkspaceTestService, startTestBrowserApp} from './fixtures/browser-harness.mjs';
 
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWPowAEYhpYEANsRZgE07zdlAAAAAElFTkSuQmCC';
@@ -54,7 +37,6 @@ async function createFixture({nutritionPack=false}={}) {
   });
   act(state, 'entry.add', {date: today, time: '08:00', group: 'Breakfast', foodId: 'oats', quantity: 100, unit: 'g'});
 
-  const data = diaryStoreFixture(state);
   const catalogFood={
     id:'usda:fixture:71',name:'Apple, raw',serving:'100 g',grams:100,readOnly:true,sample:false,dataQuality:'Canonical analysis notes',
     nutrients:{calories:52,protein:0.26,carbs:13.81,fat:0.17,potassium:107,sodium:0},
@@ -69,229 +51,94 @@ async function createFixture({nutritionPack=false}={}) {
     return {bytes,etag:'W/"nutrition-v1-'+digest(generation)+'"'};
   };
   let pack=nutritionPack?await makePack('cat-1'):null;
-  const generation='cat-1',catalogRowId=rowId(generation,catalogFood.id);
-  data.table('catalog_heads').set('active',{generation});
-  data.table('catalog_foods').set(catalogRowId,{$id:catalogRowId,generation,sourceId:catalogFood.id,payload:JSON.stringify(catalogFood)});
-  const repository = createDataRepository(data.db, 'fixture');
-  const clock = {now: new Date(), timeZone: 'UTC', asOf: new Date().toISOString()};
-  let apiDelayMs = 0;
-  let accountName = 'Fixture User';
-  let pushConnected = false;
-  const pushPublicKey = Buffer.alloc(65, 1).toString('base64url');
-  const pushEndpoint = 'https://fcm.googleapis.com/fcm/send/budget-fixture';
-  const pushStatus = () => ({
-    configured: true,
-    paused: true,
-    revision: 0,
-    publicKey: pushPublicKey,
-    devices: pushConnected
-      ? [{id: 'a'.repeat(36), label: 'This browser', currentOrigin: true, endpointDigest: digest(pushEndpoint)}]
-      : [],
-    limit: 8,
-  });
-  const apiHits = [];
-  const staticHits = [];
-
-  const service = {
-    current: async () => ({
-      id: 'fixture',
-      name: accountName,
-      email: 'fixture@example.com',
-      emailVerified: true,
-      profile: {timeZone: 'UTC', units: 'metric'},
-    }),
-    updateAccount: async (_, input) => {
-      if (input.kind === 'name') accountName = input.name;
-      return {
-        ok: true,
-        account: {id: 'fixture', name: accountName, email: 'fixture@example.com', emailVerified: true},
-      };
-    },
-    readDiary: async (_, day) => repository.diaryFromState(state, day, clock),
-    offlineSnapshot: async () => projectOfflineSnapshot(state, {ownerId: 'fixture', generation: 'gen-1'}),
-    display: async () => displayView(state),
-    profileSettings: async (_, day) => profileSettingsView(state, day),
-    targets: async (_, day) => targetView(state, day),
-    targetPolicies: async (_, day) => targetPolicyView(state, day, {today}),
-    previewTargetPolicy: async (_, input) => previewTargetPolicy(state, input, {today}),
-    fasting: async (_, input) => fastingView(state, clock, input),
-    repeats: async (_, day) => repeatView(state, day),
-    reminders: async () => ({...pushStatus(), schedules: [], groups: [], weightMetrics: [], recent: []}),
-    pushConnection: async () => pushStatus(),
-    subscribePush: async () => {
-      pushConnected = true;
-      return {deviceId: 'a'.repeat(36), ...pushStatus()};
-    },
-    unsubscribePush: async () => {
-      pushConnected = false;
-      return pushStatus();
-    },
-    library: async () => libraryView(state),
-    favorites: async () => favoriteView(state),
-    recordOptions: async () => ({date: today, groups: state.settings.groups, biometrics: []}),
-    exerciseCatalog: async () => ({categories: []}),
-    libraryItem: async (_, kind, id, entryId) =>
-      libraryItem(state, kind, state[kind + 's'].find(r => r.id === id), state.entries.find(r => r.id === entryId)),
-    previewDiary: async (_, payload) => {
-      const result = previewDiaryItem(state, payload);
-      return {...result, energy: {value: result.nutrition.totals.calories, unit: 'kcal'}};
-    },
-    dashboard: async (_, day) => dashboardView(state, {date: day}, clock),
-    charts: async (_, input) => chartSurfaceView(state, input, clock),
-    nutritionReport: async (_, input) => reportView(state, input, clock),
-    snapshots: async () => ({items: []}),
-    catalogFoodDetails: (_,ids)=>repository.catalogFoodDetails(ids),
-    catalogNutritionPack: async(_,etag)=>{
-      if(!pack)throw Object.assign(Error('Fixture has no pack'),{code:404});
-      return {...pack,bytes:pack.etag===etag?null:pack.bytes};
-    },
-    catalogSearchIndex: async () => ({
-      version: 1,
-      generation: 'cat-1',
-      datasets: [{id: 'usda-foundation', name: 'USDA Foundation'}],
-      sources: [{datasetId: 'usda-foundation', dataset: 'USDA Foundation', provider: 'usda', name: 'USDA Foundation'}],
-      categories: ['usda-category:09'],
-      rows: [
-        ['usda:fixture:71', 'Apple, raw', '100 g', 0, 0, 0, 'fruit'],
-        ['usda:fixture:72', 'Banana, raw', '100 g', 0, 0, 0, 'fruit'],
-      ],
-    }),
-    workspaceCommand: async (_, input) => {
-      const resolved=captureActionFoods(state,{type:input.type,payload:input.payload},new Map([catalogFood,banana].map(f=>[f.id,f])));
-      const saved=applyWorkspaceCommand(state,resolved);
-      return {...saved,revision:digest(state)};
-    },
-    analyzePhoto: async (_, input) => {
-      const photo = await normalizePhoto(input.image);
-      const analysis = {observations: [{description:'Oats', preparation:'Cooked', uncertainty:''}], notes:''};
-      return {
-        photo: {id: photo.id, dataUrl: photo.dataUrl},
-        reviewToken: signPhotoReview({owner:'fixture', photoId:photo.id, analysis}, {secret:reviewSecret}),
-        suggestions: [
-          {
-            kind: 'observation',
-            description: 'Oats',
-            observationIndex: 0,
-            portionEstimate: {grams: 100},
-            selection: {id: 'oats', kind: 'food'},
-            candidates: [{ref: {id: 'oats', kind: 'food'}, name: 'Fixture Oats', grams: 100}],
-            preview: {
-              version: 1,
-              nutrition: previewDiaryItem(state, {date: today, time: '12:00', group: 'Lunch', foodId: 'oats', quantity: 100, unit: 'g'}).nutrition,
-              energy: {value: 200, unit: 'kcal'},
-            },
-          },
+  const ws = createWorkspaceTestService({
+    state,
+    today,
+    mutableState: true,
+    overrides: {
+      recordOptions: async () => ({date: today, groups: state.settings.groups, biometrics: []}),
+      exerciseCatalog: async () => ({categories: []}),
+      catalogFoodDetails: (_, ids) => ws.repository.catalogFoodDetails(ids),
+      catalogNutritionPack: async (_, etag) => {
+        if (!pack) throw Object.assign(Error('Fixture has no pack'), {code: 404});
+        return {...pack, bytes: pack.etag === etag ? null : pack.bytes};
+      },
+      catalogSearchIndex: async () => ({
+        version: 1,
+        generation: 'cat-1',
+        datasets: [{id: 'usda-foundation', name: 'USDA Foundation'}],
+        sources: [{datasetId: 'usda-foundation', dataset: 'USDA Foundation', provider: 'usda', name: 'USDA Foundation'}],
+        categories: ['usda-category:09'],
+        rows: [
+          ['usda:fixture:71', 'Apple, raw', '100 g', 0, 0, 0, 'fruit'],
+          ['usda:fixture:72', 'Banana, raw', '100 g', 0, 0, 0, 'fruit'],
         ],
-      };
-    },
-    savePhoto: async (_, input, _signal, {reviewSavedAt}) => {
-      verifyPhotoReview(input.reviewToken, {owner:'fixture', photoId:input.photo.id, secret:reviewSecret, reviewSavedAt});
-      for (const row of input.rows ?? []) {
-        act(state, 'entry.add', {
-          date: input.date,
-          time: input.time,
-          group: input.group,
-          foodId: row.foodId,
-          ...(row.quantity !== undefined ? {quantity: row.quantity, unit: row.unit} : {amount: row.amount ?? 1}),
-        });
-      }
-      return {revision: digest(state)};
-    },
-  };
-
-  const vendor = new Map((await barcodeAssets()).map(a => ['/' + a.path, a]));
-  const root = resolve('public');
-  const assets = {
-    get(path) {
-      if (vendor.has(path)) return vendor.get(path);
-      const file = resolve(root, '.' + (path === '/diary' ? '/diary.html' : path));
-      const ext = extname(file);
-      if ((file.startsWith(root + '/') || file.startsWith(root + '\\')) && existsSync(file) && ['.html', '.js', '.mjs', '.css', '.svg', '.woff2'].includes(ext)) {
+      }),
+      workspaceCommand: async (_, input) => {
+        const resolved = captureActionFoods(state, {type: input.type, payload: input.payload}, new Map([catalogFood, banana].map(f => [f.id, f])));
+        const saved = applyWorkspaceCommand(state, resolved);
+        return {...saved, revision: digest(state)};
+      },
+      analyzePhoto: async (_, input) => {
+        const photo = await normalizePhoto(input.image);
+        const analysis = {observations: [{description: 'Oats', preparation: 'Cooked', uncertainty: ''}], notes: ''};
         return {
-          body: readFileSync(file),
-          type:
-            ext === '.html'
-              ? 'text/html'
-              : ext === '.css'
-                ? 'text/css'
-                : ext === '.svg'
-                  ? 'image/svg+xml'
-                  : ext === '.woff2'
-                    ? 'font/woff2'
-                    : 'text/javascript',
+          photo: {id: photo.id, dataUrl: photo.dataUrl},
+          reviewToken: signPhotoReview({owner: 'fixture', photoId: photo.id, analysis}, {secret: reviewSecret}),
+          suggestions: [
+            {
+              kind: 'observation',
+              description: 'Oats',
+              observationIndex: 0,
+              portionEstimate: {grams: 100},
+              selection: {id: 'oats', kind: 'food'},
+              candidates: [{ref: {id: 'oats', kind: 'food'}, name: 'Fixture Oats', grams: 100}],
+              preview: {
+                version: 1,
+                nutrition: previewDiaryItem(state, {date: today, time: '12:00', group: 'Lunch', foodId: 'oats', quantity: 100, unit: 'g'}).nutrition,
+                energy: {value: 200, unit: 'kcal'},
+              },
+            },
+          ],
         };
-      }
+      },
+      savePhoto: async (_, input, _signal, {reviewSavedAt}) => {
+        verifyPhotoReview(input.reviewToken, {owner: 'fixture', photoId: input.photo.id, secret: reviewSecret, reviewSavedAt});
+        for (const row of input.rows ?? []) {
+          act(state, 'entry.add', {
+            date: input.date,
+            time: input.time,
+            group: input.group,
+            foodId: row.foodId,
+            ...(row.quantity !== undefined ? {quantity: row.quantity, unit: row.unit} : {amount: row.amount ?? 1}),
+          });
+        }
+        return {revision: digest(state)};
+      },
     },
-  };
-
-  let base;
-  let handle;
-  const server = createServer(async (req, res) => {
-    try {
-      const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
-      const chunks = [];
-      if (req.method !== 'GET') {
-        for await (const chunk of req) chunks.push(chunk);
-      }
-      if (pathname.startsWith('/api/')) {
-        apiHits.push({method: req.method, path: pathname});
-        if (apiDelayMs > 0) await new Promise(r => setTimeout(r, apiDelayMs));
-      } else {
-        staticHits.push(pathname);
-      }
-      if (res.destroyed) return;
-      const response = await handle(
-        new Request(base + req.url, {
-          method: req.method,
-          headers: req.headers,
-          ...(req.method === 'GET' ? {} : {body: Buffer.concat(chunks)}),
-        }),
-      );
-      if (res.destroyed) return;
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
-    } catch {
-      if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
-    }
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  base = 'http://127.0.0.1:' + server.address().port;
-  handle = createWebHandler({config: {origin: base}, service, assets});
+  const generation='cat-1',catalogRowId=rowId(generation,catalogFood.id);
+  ws.data.table('catalog_heads').set('active',{generation});
+  ws.data.table('catalog_foods').set(catalogRowId,{$id:catalogRowId,generation,sourceId:catalogFood.id,payload:JSON.stringify(catalogFood)});
 
-  const browser = await chromium.launch({executablePath: CHROME_EXECUTABLE, headless: true});
-  const context = await browser.newContext({
-    viewport: {width: 412, height: 915},
-    isMobile: true,
-    hasTouch: true,
-    extraHTTPHeaders: {Cookie: '__Host-nourishing_session=fixture'},
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(10000);
-  const errors = [];
-  page.on('pageerror', err => errors.push(err.message));
+  const app = await startTestBrowserApp({service: ws.service, isMobile: true, hasTouch: true});
 
   return {
-    page,
-    base,
+    page: app.page,
+    base: app.base,
     today,
-    errors,
-    apiHits,
-    staticHits,
-    pushPublicKey,
-    pushEndpoint,
-    isPushConnected: () => pushConnected,
-    changePack:async(mode)=>{
-      const next=await makePack('cat-2',64);
-      pack=mode==='truncated'?{...next,bytes:next.bytes.subarray(0,-17)}:next;
+    errors: app.errors,
+    apiHits: app.apiHits,
+    staticHits: app.staticHits,
+    pushPublicKey: ws.pushPublicKey,
+    pushEndpoint: ws.pushEndpoint,
+    isPushConnected: ws.isPushConnected,
+    changePack: async mode => {
+      const next = await makePack('cat-2', 64);
+      pack = mode === 'truncated' ? {...next, bytes: next.bytes.subarray(0, -17)} : next;
     },
-    setApiDelay(ms) {
-      apiDelayMs = ms;
-    },
-    close: async () => {
-      await browser.close();
-      server.closeAllConnections();
-      await new Promise(r => server.close(r));
-    },
+    setApiDelay: app.setApiDelay,
+    close: app.close,
   };
 }
 

@@ -1,25 +1,12 @@
 import {waitForOutboxIdle} from './fixtures/browser-outbox.mjs';
-import {dashboardView} from '../server/dashboard-view.mjs';
-import {CHROME_EXECUTABLE} from './_chrome.mjs';
-import {diaryToolsReview} from '../server/diary-tools.mjs';
-import {diaryCalendarView} from '../server/diary-calendar-view.mjs';
-import {recordOptions,exerciseCatalogView} from '../server/record-views.mjs';
 import {chooseDiaryDate} from '../scripts/diary-test-navigation.mjs';
-import {barcodeAssets} from '../scripts/package-barcode-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFileSync,existsSync,mkdirSync} from 'node:fs';
-import {resolve,extname} from 'node:path';
-import {chromium} from 'playwright-core';
+import {mkdirSync} from 'node:fs';
 import {initialState,act} from '../server/domain/workspace.mjs';
-import {createDataRepository} from '../server/data-repository.mjs';
-import {createWorkspaceStore} from '../server/workspace-store.mjs';
-import {libraryView} from '../server/library-view.mjs';
-import {favoriteView} from '../server/library-extras.mjs';
 import {displayView} from '../server/display-settings.mjs';
-import {createWebHandler} from '../server/http.mjs';
-import {diaryStoreFixture} from './fixtures/diary-store.mjs';
+import {diaryCalendarView} from '../server/diary-calendar-view.mjs';
+import {createWorkspaceTestService,startTestBrowserApp} from './fixtures/browser-harness.mjs';
 
 test('Display source controls change the production Diary and persist with cancel, retry and revision safety',async()=>{
  const date=new Date().toLocaleDateString('en-CA'),seed=initialState();
@@ -30,13 +17,18 @@ test('Display source controls change the production Diary and persist with cance
  for(const foodId of ['zero','unknown'])act(seed,'entry.add',{foodId,date,group:'Breakfast',amount:1});
  seed.recipes.push({id:'partial',name:'Partial recipe',servings:1,ingredients:[{foodId:'rice',amount:1},{foodId:'unknown',amount:1}]});act(seed,'entry.add',{recipeId:'partial',date,group:'Breakfast',amount:1});act(seed,'exercise.add',{date,group:'Breakfast',name:'Fixture walk',duration:20,calories:80});
  act(seed,'biometric.add',{date,time:'12:53',group:'Lunch',type:'heart rate',value:82,unit:'bpm'});
- const fixture=diaryStoreFixture(seed),store=createWorkspaceStore(fixture.db,'fixture'),repository=createDataRepository(fixture.db,'fixture'),clock={now:new Date(),timeZone:'UTC'},writes=[];let lostPacket,lostWriteCount,writeWait=null,releaseWrite,reject=false,lose=false,calendarFail=false,calendarHold=null,base,handler,browser,page;
- const service={catalogSearchIndex:async()=>({version:1,generation:'display-test',datasets:[],sources:[],categories:[],rows:[]}),library:async()=>libraryView(fixture.state()),favorites:async()=>favoriteView(fixture.state()),dashboard:async(_,date)=>dashboardView(fixture.state(),{date},clock),offlineSnapshot:()=>store.offlineSnapshot(),offlineCommand:(_,input)=>store.offlineCommand(input),diaryToolsReview:async(_,input)=>diaryToolsReview(fixture.state(),input),current:async()=>({id:'fixture',email:'fixture@example.com',name:'Fixture'}),readDiary:async(_,day)=>repository.diary(day,clock),diaryCalendar:async(_,input)=>{if(calendarHold)await calendarHold;if(calendarFail){calendarFail=false;throw {code:503,publicMessage:'Calendar unavailable'};}return diaryCalendarView(fixture.state(),input,clock);},recordOptions:async(_,day)=>recordOptions(fixture.state(),day),exerciseCatalog:async()=>exerciseCatalogView(),display:async()=>displayView(fixture.state()),workspaceCommand:async(_,input)=>{if(writeWait)await writeWait;writes.push(structuredClone(input));if(reject){reject=false;throw {code:400,publicMessage:'Setting could not be saved'};}const result=await store.command(input);if(lose){lose=false;lostPacket=structuredClone(input);lostWriteCount=writes.length;throw {code:503,publicMessage:'Save reply interrupted'};}return result;}};
- const vendor=new Map((await barcodeAssets()).map(asset=>['/'+asset.path,asset]));
- const assets={get(path){if(vendor.has(path))return vendor.get(path);const relative=path==='/diary'?'/diary.html':path;for(const root of ['public']){const file=resolve(root,'.'+relative);if(!file.startsWith(resolve(root)+'\\')&&!file.startsWith(resolve(root)+'/'))continue;const ext=extname(file);if(existsSync(file)&&['.html','.js','.mjs','.css','.svg','.woff2'].includes(ext))return {body:readFileSync(file),type:ext==='.html'?'text/html':ext==='.css'?'text/css':ext==='.svg'?'image/svg+xml':ext==='.woff2'?'font/woff2':'text/javascript'};}}};
- const server=createServer(async(req,res)=>{const response=await handler(new Request(base+req.url,{method:req.method,headers:req.headers,...(req.method==='GET'?{}:{body:req,duplex:'half'})}));res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));});await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;handler=createWebHandler({config:{origin:base},service,assets});
+ const writes=[];let lostPacket,lostWriteCount,writeWait=null,releaseWrite,reject=false,lose=false,calendarFail=false,calendarHold=null;
+ const ws=createWorkspaceTestService({state:seed,overrides:{
+  catalogSearchIndex:async()=>({version:1,generation:'display-test',datasets:[],sources:[],categories:[],rows:[]}),
+  current:async()=>({id:'fixture',email:'fixture@example.com',name:'Fixture'}),
+  diaryCalendar:async(_,input)=>{if(calendarHold)await calendarHold;if(calendarFail){calendarFail=false;throw {code:503,publicMessage:'Calendar unavailable'};}return diaryCalendarView(ws.data.state(),input,ws.clock);},
+  workspaceCommand:async(_,input)=>{if(writeWait)await writeWait;writes.push(structuredClone(input));if(reject){reject=false;throw {code:400,publicMessage:'Setting could not be saved'};}const result=await ws.store.command(input);if(lose){lose=false;lostPacket=structuredClone(input);lostWriteCount=writes.length;throw {code:503,publicMessage:'Save reply interrupted'};}return result;},
+ }});
+ const fixture=ws.data;
+ const app=await startTestBrowserApp({service:ws.service,colorScheme:'dark',csp:true});
+ const {page,base,errors}=app;
  try{
-  browser=await chromium.launch({executablePath:CHROME_EXECUTABLE,headless:true});page=await browser.newPage({viewport:{width:412,height:915},colorScheme:'dark',extraHTTPHeaders:{Cookie:'__Host-nourishing_session=fixture'}});page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.csp=[];document.addEventListener('securitypolicyviolation',e=>window.csp.push(e.violatedDirective));});await page.goto(base+'/diary');await page.locator('.md-diary').waitFor();const entry=page.locator('[data-diary-record]').filter({hasText:'Display fixture rice'});assert.match(await entry.innerText(),/12:34/);
+  await page.goto(base+'/diary');await page.locator('.md-diary').waitFor();const entry=page.locator('[data-diary-record]').filter({hasText:'Display fixture rice'});assert.match(await entry.innerText(),/12:34/);
   const heartRate=page.locator('[data-diary-record][data-collection=biometrics]').first();
   assert.equal(await heartRate.locator('.food-name').innerText(),'Heart Rate');
   assert.equal(await heartRate.locator('.food-meta').innerText(),'12:53 pm');
@@ -154,5 +146,5 @@ test('Display source controls change the production Diary and persist with cance
   await page.screenshot({path:'.local/display/167-group-slots.png'});
   await page.locator('#diary-tab').click();await entry.waitFor();await page.locator('[data-action=group-quick-add][data-group=Midday]').click();await page.locator('.note-editor').waitFor();assert.equal(await page.locator('.note-editor [name=group]').inputValue(),'Midday');await page.keyboard.press('Escape');await open();
   await page.getByRole('button',{name:'Back',exact:true}).click();assert.equal(await page.getByRole('searchbox',{name:'Search More'}).evaluate(node=>node===document.activeElement),false);assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.csp),[]);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- }catch(error){console.error(JSON.stringify({reject,lose,writes,settings:fixture.state().settings}));console.error(await page?.locator('body').innerText());throw error;}finally{releaseWrite?.();await browser?.close();server.closeAllConnections();await new Promise(r=>server.close(r));}
+ }catch(error){console.error(JSON.stringify({reject,lose,writes,settings:fixture.state().settings}));console.error(await page?.locator('body').innerText());throw error;}finally{releaseWrite?.();await app.close();}
 });
