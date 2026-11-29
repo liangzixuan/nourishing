@@ -11,6 +11,7 @@ import {projectSnapshotList,snapshotMediaPath} from './snapshot-queue.js';
 import {request} from './diary-api.js';
 import {acceptOfflineReceipt,offlineEffectiveState} from './offline-model.js';
 import {applyWriteToState,projectSavedDefinition} from './write-projection.js';
+import {signedReviewKind,rebindRevisionWhenUnknown,usesNutrientTargetAck,overlayAccountPending} from './command-metadata.js';
 import {diaryGroups,defaultDiaryGroup,projectLocalDiary,createDisplayView,projectDiaryCalendar,libraryItems,usesNutrientTargets,projectNutrientTargetResponse,coachPreferencesView} from './local-diary-projection.js';
 import {offlineFailure} from './offline-errors.js';
 
@@ -125,7 +126,7 @@ export async function flushBackgroundWrites(){
      if(row.projection?.snapshotSource||row.projection?.noteSource)row=await prepareQueuedPhoto(row,copy.ticket);
      if(!row)continue;
      if(row.projection?.diaryReview&&!row.projection.diaryReview.prepared)row=await changeBackgroundWrite(copy.ticket,id,(current,next)=>{prepareQueuedDiaryReview(next.snapshot.state,current);return structuredClone(current);});
-     if(!row.attempted&&(row.status!=='unknown'||['snapshot.add','note.photo.save'].includes(row.command.type))){
+     if(!row.attempted&&(row.status!=='unknown'||rebindRevisionWhenUnknown(row.command.type))){
       if(!revision){
        const day=row.command.payload.date??new Date().toLocaleDateString('en-CA');
        revision=(await request('/api/diary?date='+encodeURIComponent(day),undefined,undefined,{fresh:true,canonical:true})).revision;
@@ -141,7 +142,7 @@ export async function flushBackgroundWrites(){
      const delivery={preserveCache:true};
      // 1.0.31 already retained this time before the first send. Transport metadata
      // leaves pending request bodies and any receipt fingerprint unchanged.
-     if(row.transport.path==='/api/photos/save'||row.transport.path==='/api/barcode/save')delivery.reviewSavedAt=row.createdAt;
+     if(signedReviewKind(row.transport.path))delivery.reviewSavedAt=row.createdAt;
      try{result=await request(row.transport.path,row.transport.body,AbortSignal.timeout(30000),delivery);}
      catch(error){
       if(error.status!==409)throw error;
@@ -189,17 +190,10 @@ export async function flushBackgroundWrites(){
 
 export async function overlayPendingResponse(path,value,nutrientTargetRevision){
  const copy=await readWriteCopy().catch(()=>null);if(!copy||copy.locked)return value;
- if(path===accountDisplayKey&&value){
-  let result=value;
-  for(const row of copy.pending){
-   if(row.command.type==='account.name'&&typeof row.command.payload?.name==='string')result={...result,name:row.command.payload.name};
-   if(row.command.type==='account.profile'&&row.command.payload)result={...result,profile:{...result.profile,...row.command.payload}};
-  }
-  return result;
- }
+ if(path===accountDisplayKey&&value)return overlayAccountPending(value,copy.pending);
  if(path==='/api/snapshots')return projectSnapshotList(value,copy);
  let result=value;
- if(copy.snapshot?.state&&usesNutrientTargets(path)&&(nutrientTargetRevision||copy.pending.some(row=>row.command.type.startsWith('nutrientTarget.')))){
+ if(copy.snapshot?.state&&usesNutrientTargets(path)&&(nutrientTargetRevision||copy.pending.some(row=>usesNutrientTargetAck(row.command.type)))){
   result=projectNutrientTargetResponse(path,result,offlineEffectiveState(copy),nutrientTargetRevision??value.revision);
  }
  if(/^\/api\/(?:fasting|dashboard)(?:\?|$)/.test(path)){

@@ -1,9 +1,15 @@
 import {reviewTimeAtSave} from './review-clock.js';
-import {projectFastingResponse} from './fasting-source/device.js';
 import {remapWriteReferences,writeReceiptIdentities,remapDiaryReviewIdentities} from './write-identities.js';
-import {applyWriteToState,projectSavedDefinition} from './write-projection.js';
+import {
+ applyWriteToState,
+ isAccountWritePath,
+ signedReviewKind,
+ resolveCommandType,
+ prepareBackgroundWrite,
+ enqueueBackgroundWrite,
+ applyAcknowledgedCacheUpdates,
+} from './command-registry.js';
 import {offlineEffectiveState} from './offline-model.js';
-import {prepareDiaryDisplayCommand,checkLocalReviewSave,projectLocalDiary,usesNutrientTargets} from './local-diary-projection.js';
 import {offlineFailure} from './offline-errors.js';
 import {acknowledgedSnapshotList} from './snapshot-queue.js';
 const DB='nourishing-private-offline',channel=typeof BroadcastChannel==='function'?new BroadcastChannel('nourishing-offline'):null;
@@ -73,7 +79,7 @@ export async function persistBackgroundWrite(expected,{path,method,body,projecti
   assertTicket(active,copy,expected);
   if(active.cacheLocked)throw offlineFailure('signInFirst');
   const next=copy??{ownerId:active.ownerId,snapshot:null,pending:[],locked:false,revision:0};
-  const accountWrite=path==='/api/account/update'||path==='/api/profile';
+  const accountWrite=isAccountWritePath(path);
   const opId=operationId??body.requestId??crypto.randomUUID();
   body=accountWrite?structuredClone(body):remapWriteReferences(structuredClone(body),next.recordIds??{});
   projection=accountWrite?structuredClone(projection):remapWriteReferences(structuredClone(projection),next.recordIds??{});
@@ -81,23 +87,11 @@ export async function persistBackgroundWrite(expected,{path,method,body,projecti
   const transport={path,...(method?{method}:{}),body:structuredClone(body),...(accountWrite?{accountWrite:true}:{})};
   const prior=next.pending.find(row=>row.command.operationId===opId);
   if(prior){if(JSON.stringify(prior.transport)!==JSON.stringify(transport))throw Error('This save has changed.');return prior;}
-  if(body.type==='scoreDisplay.change'||body.type==='diaryDisplay.save'){
-   if(!next.snapshot?.state)throw offlineFailure('copyChanged');
-   projection.diarySettings=prepareDiaryDisplayCommand(offlineEffectiveState(next),body).payload;
-  }
- const signedReview=path==='/api/photos/save'||path==='/api/barcode/save';
- const createdAt=new Date(signedReview?reviewTimeAtSave():Date.now());
-  if(path==='/api/photos/save')checkLocalReviewSave('photo.log',body,active.ownerId,createdAt.getTime());
-  if(path==='/api/barcode/save')checkLocalReviewSave('barcode.log',body.payload,active.ownerId,createdAt.getTime());
-  const type=body.type??(path==='/api/account/update'?'account.name':path==='/api/profile'?'account.profile':path==='/api/snapshots/save'?'snapshot.add':path==='/api/note-photos/save'?'note.photo.save':'photo.log');
+  const createdAt=new Date(signedReviewKind(path)?reviewTimeAtSave():Date.now());
+  prepareBackgroundWrite({next,path,body,projection,ownerId:active.ownerId,createdAt,effectiveState:()=>offlineEffectiveState(next)});
+  const type=resolveCommandType(path,body);
   const row={command:{ownerId:active.ownerId,generation:next.snapshot?.identity.generation??null,operationId:opId,type,payload:body.payload??body},transport,preview:{},projection:structuredClone(projection),status:'pending',error:null,createdAt:createdAt.toISOString()};
-  // A photo deleted before its first send has no server record to remove.
-  // Once attempted, keep both writes so an uncertain receipt resolves first.
-  const draft=body.type==='snapshot.delete'&&next.pending.find(item=>item.command.type==='snapshot.add'&&item.command.operationId===body.payload.id&&!item.attempted);
-  if(draft)next.pending=next.pending.filter(item=>item!==draft&&!(item.command.type==='snapshot.update'&&item.command.payload.id===body.payload.id));
-  else next.pending.push(row);
-  if(body.type==='entry.ingredients.adjust'&&projection.hideMealAdjustmentNotice)next.hideMealAdjustmentNotice=true;
-  if(projection.fastingContext)next.fastingContext=projection.fastingContext;
+  enqueueBackgroundWrite({next,body,projection,row});
   next.revision++;accounts.put(next);return row;
  });
 }
@@ -135,35 +129,7 @@ export async function acknowledgeBackgroundWrite(expected,id,result){
   for(const [path,value]of Object.entries(row.projection?.responses??{})){
    responses.put({path,value:remapWriteReferences(structuredClone(value),identities),savedAt:0});
   }
-  if(row.command.type.startsWith('snapshot.')){
-   const path='/api/snapshots',cached=responses.get(path);
-   cached.onsuccess=()=>{
-    const base=cached.result?.value??{items:copy.snapshot?.state?.progressSnapshots??[]};
-    responses.put({path,value:acknowledgedSnapshotList(base,row,result),savedAt:0});
-   };
-  }
-  // Keep already-open diary screens current while the canonical refresh runs.
-  const definition=['chart.save','chart.delete','fasting.schedule.save','favorite.set'].includes(row.command.type);
-  if(copy.snapshot?.state||definition||result.fastingChange){
-   const read=responses.getAll();read.onsuccess=()=>{
-    for(const cached of read.result){
-      if(copy.snapshot?.state&&row.command.type.startsWith('nutrientTarget.')&&usesNutrientTargets(cached.path)){
-       responses.put({...cached,nutrientTargetRevision:result.revision,savedAt:0});
-      }
-     if(result.fastingChange){
-      const value=projectFastingResponse(cached.path,cached.value,copy.snapshot?.state,[result.fastingChange],result.revision);
-      if(value!==cached.value)responses.put({...cached,value:{...value,revision:result.revision},savedAt:0});
-     }
-     if(definition){
-      const value=projectSavedDefinition(cached.path,cached.value,row,result);
-      if(value!==cached.value)responses.put({...cached,value:{...value,revision:result.revision},savedAt:0});
-     }
-     if(copy.snapshot?.state&&/^\/api\/diary(?:\?|$)/.test(cached.path)&&cached.value?.date){
-     try{responses.put({...cached,value:projectLocalDiary(copy.snapshot.state,cached.value.date,{...cached.value,revision:result.revision}),savedAt:0});}catch{/* A missing local resource is refreshed from the server. */}
-     }
-    }
-   };
-  }
+  applyAcknowledgedCacheUpdates({copy,row,result,responses,acknowledgeSnapshot:acknowledgedSnapshotList});
   copy.revision++;accounts.put(copy);
  });
 }

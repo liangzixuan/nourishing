@@ -6,45 +6,10 @@ import {cacheableRead,cachedRead} from './device-requests.js';
 import {readDeviceCache,hasCurrentDeviceOwner,invalidateDeviceCache,invalidateDeviceCachePaths} from './device-cache.js';
 import {queueBackgroundWrite,overlayPendingResponse,isBackgroundWritesRunning} from './background-writes.js';
 import {localViewForPath} from './local-engine.js';
+import {commandEndpoint,invalidationPrefixes} from './command-metadata.js';
 
 let pending=null;
 export const clearPending=()=>{pending=null;};
-
-const DIARY_PREFIXES=['/api/diary','/api/dashboard','/api/charts','/api/nutrition-report','/api/food-insights/'];
-const DISPLAY_PREFIXES=['/api/display','/api/pause-life','/api/diary','/api/dashboard','/api/charts'];
-const TARGET_PREFIXES=['/api/profile-settings','/api/targets','/api/target-policies','/api/nutrient-targets','/api/diary','/api/dashboard','/api/nutrition-report','/api/food-insights/'];
-const LIBRARY_PREFIXES=['/api/library','/api/food-search','/api/food-insights/','/api/diary','/api/dashboard'];
-const FASTING_PREFIXES=['/api/fasting','/api/diary','/api/dashboard'];
-const REMINDER_PREFIXES=['/api/reminders'];
-const REPEAT_PREFIXES=['/api/repeats','/api/diary'];
-const SNAPSHOT_PREFIXES=['/api/snapshots','/api/diary','/api/dashboard'];
-
-function invalidationPrefixes(path,body){
- if(path.startsWith('/api/backup/')||path.startsWith('/api/imports/')||path.startsWith('/api/cycle/'))return null;
- if(path==='/api/barcode/save')return [...LIBRARY_PREFIXES,...DIARY_PREFIXES];
- if(path==='/api/photos/save'||path==='/api/diary/tools/save'||path==='/api/diary/ingredients/save'||path==='/api/note-photos/save')return DIARY_PREFIXES;
- if(path.startsWith('/api/library/'))return LIBRARY_PREFIXES;
- if(path.startsWith('/api/reminders')||path.startsWith('/api/push/'))return REMINDER_PREFIXES;
- if(path.startsWith('/api/snapshots'))return SNAPSHOT_PREFIXES;
- if(path==='/api/workspace/command'&&typeof body?.type==='string'){
-  const type=body.type;
-  if(/^(?:entry|note|biometric|water|day|records|photo|barcode|text|meal)\./.test(type))return DIARY_PREFIXES;
-  if(/^(?:display|pauseLife|scoreDisplay|diaryDisplay|diary|group)\./.test(type))return DISPLAY_PREFIXES;
-  if(/^dashboard\./.test(type))return ['/api/dashboard','/api/display'];
-  if(type==='addMenu.save')return ['/api/diary','/api/display'];
-  if(type==='cycle.display')return ['/api/cycle','/api/diary','/api/dashboard'];
-  if(type==='glucose.settings')return ['/api/glucose-timeline','/api/dashboard'];
-  if(/^(?:profile|profileSettings|target|targets|targetPolicy|nutrient-target|nutrientTarget|energy|weight-goal|macro)\./.test(type))return TARGET_PREFIXES;
-  if(/^coach\./.test(type))return ['/api/coach/preferences'];
-  if(/^foodSuggestion\./.test(type))return ['/api/food-insights/'];
-  if(/^(?:fast|fasting)\./.test(type))return FASTING_PREFIXES;
-  if(/^(?:food|recipe|meal|favorite|library|selection)\./.test(type))return LIBRARY_PREFIXES;
-  if(/^chart\./.test(type))return ['/api/charts','/api/dashboard'];
-  if(/^repeat\./.test(type))return REPEAT_PREFIXES;
-  if(/^snapshot\./.test(type))return SNAPSHOT_PREFIXES;
- }
- return null;
-}
 
 const STALE_ANALYTICS_PREFIXES=['/api/dashboard','/api/charts','/api/nutrition-report','/api/diary/calendar'];
 
@@ -98,8 +63,7 @@ export async function request(path,body,signal,options){
 }
 export async function command(revision,type,payload){
  const signature=JSON.stringify({revision,type,payload});if(pending?.signature!==signature)pending={signature,body:{revision,type,payload,requestId:crypto.randomUUID()}};
- const path=['cycle.import','cycle.remove'].includes(type)?'/api/cycle/'+type.split('.')[1]:type==='share.import'?'/api/library/share/import':['records.copy','records.clear-amounts','records.move-group','records.set-time','records.delete','selection.meal','selection.recipe','diary.sort-all','diary.order','group.order'].includes(type)?'/api/diary/tools/save':type==='barcode.log'?'/api/barcode/save':type==='library.retirement'?'/api/library/command':type==='entry.ingredients.adjust'?'/api/diary/ingredients/save':'/api/workspace/command';
- const result=await request(path,pending.body);pending=null;return result;
+ const result=await request(commandEndpoint(type),pending.body);pending=null;return result;
 }
 
 export async function readScreen(path,{signal,fresh=false,onRefresh,owner,localFallback=true}={}){
