@@ -76,6 +76,19 @@ async function createFixture({nutritionPack=false}={}) {
   const clock = {now: new Date(), timeZone: 'UTC', asOf: new Date().toISOString()};
   let apiDelayMs = 0;
   let accountName = 'Fixture User';
+  let pushConnected = false;
+  const pushPublicKey = Buffer.alloc(65, 1).toString('base64url');
+  const pushEndpoint = 'https://fcm.googleapis.com/fcm/send/budget-fixture';
+  const pushStatus = () => ({
+    configured: true,
+    paused: true,
+    revision: 0,
+    publicKey: pushPublicKey,
+    devices: pushConnected
+      ? [{id: 'a'.repeat(36), label: 'This browser', currentOrigin: true, endpointDigest: digest(pushEndpoint)}]
+      : [],
+    limit: 8,
+  });
   const apiHits = [];
   const staticHits = [];
 
@@ -103,7 +116,16 @@ async function createFixture({nutritionPack=false}={}) {
     previewTargetPolicy: async (_, input) => previewTargetPolicy(state, input, {today}),
     fasting: async (_, input) => fastingView(state, clock, input),
     repeats: async (_, day) => repeatView(state, day),
-    reminders: async () => ({supported: false, enabled: false, subscribed: false, schedules: []}),
+    reminders: async () => ({...pushStatus(), schedules: [], groups: [], weightMetrics: [], recent: []}),
+    pushConnection: async () => pushStatus(),
+    subscribePush: async () => {
+      pushConnected = true;
+      return {deviceId: 'a'.repeat(36), ...pushStatus()};
+    },
+    unsubscribePush: async () => {
+      pushConnected = false;
+      return pushStatus();
+    },
     library: async () => libraryView(state),
     favorites: async () => favoriteView(state),
     recordOptions: async () => ({date: today, groups: state.settings.groups, biometrics: []}),
@@ -255,6 +277,9 @@ async function createFixture({nutritionPack=false}={}) {
     errors,
     apiHits,
     staticHits,
+    pushPublicKey,
+    pushEndpoint,
+    isPushConnected: () => pushConnected,
     changePack:async(mode)=>{
       const next=await makePack('cat-2',64);
       pack=mode==='truncated'?{...next,bytes:next.bytes.subarray(0,-17)}:next;
@@ -683,7 +708,7 @@ test('core Diary, Photo Log, and More interactions respond instantly under 1500m
       await page.locator('[data-account-edit="name"]').waitFor();
     });
 
-    // 12. Account -> Edit Name saves locally in < 800ms (no "Saving..." hang) and syncs silently in background.
+    // 12. Account -> Edit Name saves locally in < 800ms (no "Saving..." hang, no redundant "Saved." banner) and syncs silently in background.
     await timed('Account -> Edit Name saves and closes immediately under 1500ms latency', async () => {
       await page.locator('[data-account-edit="name"]').click();
       const dialog = page.locator('.account-edit-dialog');
@@ -692,6 +717,69 @@ test('core Diary, Photo Log, and More interactions respond instantly under 1500m
       await dialog.waitFor({state: 'detached'});
       await page.locator('[data-account-edit="name"]').filter({hasText: 'Instant Name'}).waitFor();
     });
+    assert.equal(
+      (await page.locator('.account-surface #notice').textContent()).trim(),
+      '',
+      'Routine account name edit must not show an unnecessary Saved banner',
+    );
+
+    // 13. More -> Account -> Notifications toggles ON and OFF instantly under 1500ms API latency and syncs silently in background.
+    await page.evaluate(({publicKey, endpoint}) => {
+      let subscription = null;
+      Object.defineProperty(window, 'Notification', {
+        configurable: true,
+        value: {permission: 'granted', requestPermission: async () => 'granted'},
+      });
+      Object.defineProperty(window, 'PushManager', {configurable: true, value: class {}});
+      const manager = {
+        getSubscription: async () => subscription,
+        subscribe: async options => {
+          subscription = {
+            endpoint,
+            options,
+            toJSON: () => ({endpoint, expirationTime: null, keys: {p256dh: publicKey, auth: 'synthetic'}}),
+            unsubscribe: async () => {
+              subscription = null;
+              return true;
+            },
+          };
+          return subscription;
+        },
+      };
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: {getRegistration: async () => ({active: {state: 'activated'}, pushManager: manager})},
+      });
+    }, {publicKey: f.pushPublicKey, endpoint: f.pushEndpoint});
+    await timed('Open More -> Account -> Notifications and toggle ON instantly under 1500ms latency', async () => {
+      await page.locator('[data-more-open="notifications"]').click();
+      const toggle = page.getByRole('switch', {name: 'Allow Notifications', exact: true});
+      await toggle.waitFor();
+      await toggle.click();
+      assert.equal(await toggle.isChecked(), true);
+      assert.equal(await toggle.isDisabled(), false, 'Allow Notifications switch must not disable while syncing');
+    });
+    await timed('Leave and reopen Notifications retaining pending ON state instantly', async () => {
+      await page.locator('[data-more-back]').click();
+      await page.locator('[data-more-open="notifications"]').click();
+      const toggle = page.getByRole('switch', {name: 'Allow Notifications', exact: true});
+      await toggle.waitFor();
+      assert.equal(await toggle.isChecked(), true);
+      assert.equal(await toggle.isDisabled(), false);
+    });
+    f.setApiDelay(0);
+    await page.evaluate(async () => {
+      await (await import('/reminders.js')).waitForPushSync();
+    });
+    assert.equal(f.isPushConnected(), true, 'Background push subscribe synced to server');
+    f.setApiDelay(API_DELAY_MS);
+    await timed('Toggle Notifications OFF instantly under 1500ms latency', async () => {
+      const toggle = page.getByRole('switch', {name: 'Allow Notifications', exact: true});
+      await toggle.click();
+      assert.equal(await toggle.isChecked(), false);
+      assert.equal(await toggle.isDisabled(), false, 'Allow Notifications switch must stay enabled when turning off');
+    });
+    await page.locator('[data-more-back]').click();
     await page.locator('[data-more-back]').click();
     assert.equal(await page.locator('.mm-identity').textContent(), 'Instant Name');
 
@@ -722,12 +810,14 @@ test('core Diary, Photo Log, and More interactions respond instantly under 1500m
       await page.locator('[data-fast-section="history"]').waitFor();
     });
 
-    // Wait for background account update to reach the server asynchronously.
+    // Wait for background account update and notification unsubscribe to reach the server asynchronously.
     f.setApiDelay(0);
     await page.evaluate(async () => {
       await (await import('/background-writes.js')).flushBackgroundWrites();
+      await (await import('/reminders.js')).waitForPushSync();
     });
     assert.ok(f.apiHits.some(h => h.method === 'POST' && h.path === '/api/account/update'), 'Queued account name synced in background');
+    assert.equal(f.isPushConnected(), false, 'Background push unsubscribe synced to server');
 
     assert.deepEqual(f.errors, []);
   } finally {

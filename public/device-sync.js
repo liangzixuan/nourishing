@@ -45,6 +45,13 @@ async function preparePublicCatalog(){
   catalogRetry=setTimeout(()=>void preparePublicCatalog(),5*60*1000);
  }
 }
+async function warmNotificationConnection(){
+ if(!window.isSecureContext||!('Notification'in window)||Notification.permission!=='granted'||!('serviceWorker'in navigator))return;
+ const registration=await navigator.serviceWorker.getRegistration('/').catch(()=>null);
+ const subscription=await registration?.pushManager?.getSubscription().catch(()=>null);
+ if(!subscription)return;
+ await request('/api/reminders/connection',undefined,undefined,{waitForRefresh:true,canonical:true});
+}
 export function warmDeviceViews(date,{delay=500,force=false}={}){
  if(!force&&warmedDate===date)return;warmedDate=date;
  clearTimeout(warmTimer);warmQueue=[];
@@ -73,7 +80,7 @@ export function warmDeviceViews(date,{delay=500,force=false}={}){
  const warm=path=>()=>request(path,undefined,undefined,{waitForRefresh:true,canonical:true});
  // Replacing queued work leaves in-flight reads in their existing slots.
  warmTimer=setTimeout(()=>{
-  warmQueue=[...firstPaths.map(warm),preparePublicCatalog,...laterPaths.map(warm)];
+  warmQueue=[...firstPaths.map(warm),preparePublicCatalog,...laterPaths.slice(0,4).map(warm),warmNotificationConnection,...laterPaths.slice(4).map(warm)];
   while(warmWorkers<2&&warmQueue.length)void runWarmWorker();
  },delay);
 }

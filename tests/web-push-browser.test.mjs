@@ -71,6 +71,7 @@ test('notification controls require explicit permission/connect/test clicks and 
   await page.goto(`http://127.0.0.1:${server.address().port}/?notifications`);
   const allow=page.getByRole('switch',{name:'Allow Notifications',exact:true});
   const connectionReads=()=>requests.filter(r=>r.path==='/api/reminders/connection').length;
+  const settlePush=()=>page.evaluate(async()=>{await(await import('/reminders.js')).waitForPushSync();});
   await allow.waitFor();assert.equal(connectionReads(),0,'permission off requires no server read');assert.equal(await allow.isChecked(),false);
   assert.equal(await page.locator('#host button,#host details,#host select').count(),0);
   assert.equal(await page.evaluate(()=>window.pushEvidence.permissions),0);
@@ -80,7 +81,17 @@ test('notification controls require explicit permission/connect/test clicks and 
   let release;delaySubscribe=new Promise(resolve=>release=resolve);
   const submitting=page.waitForRequest(request=>request.url().endsWith('/api/reminders/subscribe'));
   await page.getByText('Allow Notifications',{exact:true}).click();await submitting;
-  try{assert.equal(await allow.isChecked(),true,'keep the requested position while saving');assert.equal(await allow.isDisabled(),true);assert.equal(await page.evaluate(()=>window.permissionWasActive),true);}finally{release();}
+  try{
+   assert.equal(await allow.isChecked(),true,'keep the requested position while syncing');
+   assert.equal(await allow.isDisabled(),false,'switch stays responsive while syncing in background');
+   assert.equal(await page.evaluate(()=>window.permissionWasActive),true);
+   const readsInFlight=connectionReads();
+   await page.getByRole('button',{name:'Close',exact:true}).click();
+   await page.getByRole('button',{name:'Open notifications',exact:true}).click();
+   await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:checked:enabled'));
+   assert.equal(connectionReads(),readsInFlight,'reopen during background sync keeps desired state without extra reads');
+  }finally{release();}
+  await settlePush();
   await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:checked:enabled'));
   assert.equal(connected,true);assert.equal(paused,true);
   const readsBeforeReopen=connectionReads();
@@ -99,19 +110,29 @@ test('notification controls require explicit permission/connect/test clicks and 
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Open notifications',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:checked:enabled'));
-  lostMutation='remove';await allow.click();await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:not(:checked):enabled'));
+  lostMutation='remove';await allow.click();
+  assert.equal(await allow.isChecked(),false);assert.equal(await allow.isDisabled(),false);
+  await settlePush();
+  await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:not(:checked):enabled'));
   assert.equal(connected,false);assert.equal(paused,true);assert.equal(await page.evaluate(()=>window.pushEvidence.unsubscribes),1);
-  lostMutation='add';await allow.press('Space');await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:checked:enabled'));
+  lostMutation='add';await allow.press('Space');
+  assert.equal(await allow.isChecked(),true);assert.equal(await allow.isDisabled(),false);
+  await settlePush();
+  await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:checked:enabled'));
   assert.equal(await page.locator('[role=status]').textContent(),'');assert.equal(connected,true);
-  await allow.click();await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:not(:checked):enabled'));
+  await allow.click();await settlePush();
+  await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:not(:checked):enabled'));
+  assert.equal(connected,false);
   await page.evaluate(()=>window.simulateInstall({missing:true}));
   await allow.click();
   await page.waitForFunction(()=>window.currentRegistration?.installing||document.querySelector('[role=status]')?.textContent.includes('Refresh Nourishing'));
   assert.equal(await allow.isDisabled(),true,'first tap waits for installation');
   await page.evaluate(()=>window.settleInstall(true));
+  await settlePush();
   await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:checked:enabled'));
-  assert.equal(connected,true);await allow.click();
+  assert.equal(connected,true);await allow.click();await settlePush();
   await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:not(:checked):enabled'));
+  assert.equal(connected,false);
   await page.evaluate(()=>window.simulateInstall());
   await allow.click();await page.evaluate(()=>window.settleInstall(false));
   await page.getByRole('status').filter({hasText:'Refresh Nourishing'}).waitFor();
@@ -119,6 +140,7 @@ test('notification controls require explicit permission/connect/test clicks and 
   await page.evaluate(()=>window.simulateInstall());
   await allow.click();await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.evaluate(()=>window.settleInstall(true));
+  await settlePush();
   await page.getByRole('button',{name:'Open notifications',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('[data-notifications-enabled]:not(:checked):enabled'));
   assert.deepEqual(status().devices,[otherDevice]);assert.equal(connected,false);

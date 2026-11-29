@@ -117,7 +117,7 @@ async function profile(knownUser=null){
    await cacheAccountDisplay(next,ticket);
    return next;
   }:null;
-  editor?.dispose();editor=createAccountEditor({root,request:api,onQueueName,onSaved:async identity=>{await profile({...user,...identity});message(m("accountCloud.saved"));}});
+  editor?.dispose();editor=createAccountEditor({root,request:api,onQueueName,onSaved:async identity=>{await profile({...user,...identity});}});
   for(const button of root.querySelectorAll('[data-account-edit]'))button.onclick=()=>editor.open(button.dataset.accountEdit,user,button);
   refreshInstallButton();
   const form=root.querySelector(':scope > form');
@@ -132,11 +132,10 @@ async function profile(knownUser=null){
      await queueBackgroundWrite('/api/profile',body,{responses:{[accountDisplayKey]:next}},ticket,{method:'PUT'});
      await cacheAccountDisplay(next,ticket);
      user={...user,profile:{...user.profile,...body}};
-     message(m("accountCloud.saved"));
      return;
     }
    }
-   await api('/api/profile',body,'PUT');message(m("accountCloud.saved"));
+   await api('/api/profile',body,'PUT');
   });};
   const verify=root.querySelector('#verify');if(verify)verify.onclick=()=>busy(verify.parentElement,async()=>{await api('/api/auth/verification',{});message(m("accountCloud.verificationEmailSent"));});
   root.querySelector('#delete-account')?.addEventListener('click',deletion.open);

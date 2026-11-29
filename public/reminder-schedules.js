@@ -33,7 +33,7 @@ export function createReminderSchedulePanel({getData,refresh,notify}){
   try{await request(path,body);await refresh();complete();}
   catch(error){if(error.status>=400&&error.status<500&&error.status!==408&&error.status!==409)pending=null;throw error;}
  }
- function complete(){const kind=pending?.kind;pending=null;if(kind==='save')draft=null;notify(kind==='save'?(getData().paused?m("accountCloud.savedRemindersRemainPaused"):m("reminders.saved")):kind==='delete'?m("accountCloud.reminderDeleted"):getData().paused?m("accountCloud.remindersPaused"):m("accountCloud.remindersActive"));}
+ function complete(){const kind=pending?.kind;pending=null;if(kind==='save')draft=null;notify(kind==='save'?(getData().paused?m("accountCloud.savedRemindersRemainPaused"):''):kind==='delete'?m("accountCloud.reminderDeleted"):'');}
  function matches(saved,wanted){
   if(!saved)return false;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);

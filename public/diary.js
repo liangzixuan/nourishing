@@ -909,10 +909,9 @@ async function search(restore = null, {applied, selected, initialCategory} = {})
         };
         openDetail();
       },
-      onSaved: async result => {
+      onSaved: async () => {
         await load();
         close();
-        notice.textContent = coreText(result.item?.kind === 'recipe' ? 'diary.recipeCreated' : 'diary.itemsAdded');
       },
     },
   });
@@ -1095,7 +1094,6 @@ async function copyFood(item, onCancel) {
       await load();
       if (view === 'foods') await library?.reload();
       close();
-      notice.textContent = coreText('diary.foodCreated');
     },
   });
 }
