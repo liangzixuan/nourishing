@@ -6,6 +6,7 @@ import {isBackgroundWritesRunning} from './background-writes.js';
 import {escape as e} from './html.js';
 import {mountFoodPicker} from './food-picker.js';
 import {quantityFields,quantityValue} from './quantity.js';
+import {registerSheetCleanup} from './shell-host.js';
 
 /** Dictation produces text only; matching and saving remain explicit actions. */
 export function dictateText({signal,onStart=()=>{},language=uiLanguage()}){
@@ -30,8 +31,8 @@ export function mountTextLog({show,close,header,content,date,groups,initialGroup
  const clock=new Date();let diaryDate=typeof date==='function'?date():date,time=clock.toTimeString().slice(0,5),group=groups.includes(initialGroup)?initialGroup:groups.includes('Uncategorized')?'Uncategorized':groups[0];
  show(`<section class="text-log">${header(fc("textVoiceLog"))}<div class="text-log-body"></div></section>`);
  const shell=content.querySelector('.text-log'),body=shell.querySelector('.text-log-body'),alive=()=>!disposed&&shell.isConnected;
- function dispose(){if(disposed)return;disposed=true;serial++;abort?.abort();speech?.abort();pickerCleanup?.();observer.disconnect();rows=[];originalText='';}
- const observer=new MutationObserver(()=>{if(!shell.isConnected)dispose();});observer.observe(content,{childList:true,subtree:true});
+ function dispose(){if(disposed)return;disposed=true;serial++;abort?.abort();speech?.abort();pickerCleanup?.();detach();rows=[];originalText='';}
+ const detach=registerSheetCleanup(content,shell,dispose);
  function replace(html){pickerCleanup?.();pickerCleanup=null;speech?.abort();speech=null;body.innerHTML=html;}
  function start(){
   screen='start';

@@ -13,6 +13,7 @@ import {localLibraryItem,localPreviewDiaryItem} from './local-engine.js';
 import {escape as e} from './html.js';
 import {mountFoodPicker} from './food-picker.js';
 import {quantityFields, quantityValue} from './quantity.js';
+import {registerSheetCleanup} from './shell-host.js';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const CLIENT_MAX_EDGE = 1280;
@@ -65,8 +66,8 @@ export function mountPhotoLog({show, close, header, content, date, groups, initi
   let entryCamera;
   function releaseEntryCamera() { entryCamera?.dispose();entryCamera=null; }
   const alive = () => !disposed && shell.isConnected;
-  function dispose() { if (disposed) return; disposed = true; serial++; abort?.abort();releaseEntryCamera();nutritionCache.clear(); itemCache.clear(); itemLoads.clear(); additionDrafts.clear(); createCleanup?.(); swapMenu?.close(false); closePortion(); closeMenu(); pickerCleanup?.(); observer.disconnect(); originalImage = null; analysis = null; rows = []; }
-  const observer = new MutationObserver(() => {if (!shell.isConnected) dispose();});observer.observe(content, {childList: true, subtree: true});
+  function dispose() { if (disposed) return; disposed = true; serial++; abort?.abort();releaseEntryCamera();nutritionCache.clear(); itemCache.clear(); itemLoads.clear(); additionDrafts.clear(); createCleanup?.(); swapMenu?.close(false); closePortion(); closeMenu(); pickerCleanup?.(); detach(); originalImage = null; analysis = null; rows = []; }
+  const detach = registerSheetCleanup(content, shell, dispose);
   function replace(html, summary = '') {
     nutritionVersion++;pickerCleanup?.();pickerCleanup = null;
     photoSummary.innerHTML = summary;

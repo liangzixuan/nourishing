@@ -3,14 +3,15 @@ import {prepareStreakImage} from './streak-source/discover-share.js';
 import {canShareImage,shareImage,saveImage} from './image-sharing.js';
 import {formatMessage} from './dashboard-source/message-format.js';
 import {escape as e} from './html.js';
+import {registerSheetCleanup} from './shell-host.js';
 
 export function openStreakShare(stats,{show,header,content,language=uiLanguage()}){
  const message=(key,values)=>formatMessage(language,'discover.'+key,values);
  show(`${header(message('share.title'))}<section class="dashboard-panel dc-share"><p role="status">${e(message('share.preparing'))}</p></section>`);
  const host=content.querySelector('.dc-share'),dialog=host.closest('dialog');let disposed=false,url;
  const alive=()=>!disposed&&host.isConnected&&(!dialog||dialog.open);
- const dispose=()=>{if(disposed)return;disposed=true;observer.disconnect();dialog?.removeEventListener('close',dispose);if(url)URL.revokeObjectURL(url);};
- const observer=new MutationObserver(()=>{if(!host.isConnected)dispose();});observer.observe(content,{childList:true});dialog?.addEventListener('close',dispose,{once:true});
+ const dispose=()=>{if(disposed)return;disposed=true;detach();dialog?.removeEventListener('close',dispose);if(url)URL.revokeObjectURL(url);};
+ const detach=registerSheetCleanup(content,host,dispose);dialog?.addEventListener('close',dispose,{once:true});
  void prepareStreakImage(stats,language).then(file=>{
   if(!alive()){dispose();return;}
   url=URL.createObjectURL(file);const counts=stats?.savedCounts??{},number=value=>value.toLocaleString(language);

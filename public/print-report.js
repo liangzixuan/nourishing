@@ -3,6 +3,7 @@ import {nutrientDisplayName} from './report-source/public/nutrient-language.js';
 import {accountMessage as m} from './account-cloud-messages.js';
 import {request} from './diary-api.js';
 import {escape as e} from './html.js';
+import {registerSheetCleanup} from './shell-host.js';
 const languages=new Set(['en','fr','de','pt-BR']);
 const sections=()=>[['nutrition',m("accountCloud.nutrition")],['diary',m("nav.diary")],['profile',m("mobileMore.profile")],['biometrics',m("discover.streak.metric")],['notes',m("mobileCompositeEditor.notes")],['bloodPressure',m("accountCloud.bloodPressure")],['glucoseKetones',m("nav.glucose-ketones")]];
 
@@ -29,9 +30,8 @@ export async function openPrintReport({initialOptions,show,header,content}){
  const reviewActions=document.createElement('footer');reviewActions.className='entry-actions print-review-actions';reviewActions.hidden=true;const change=document.createElement('button');change.type='button';change.textContent=m("accountCloud.changeOptions");reviewActions.append(change,print);preview.after(reviewActions);form.after(status);
  const clear=()=>{serial++;controller?.abort();controller=null;captured=null;ready=false;frame?.remove();frame=null;preview.replaceChildren();print.disabled=true;generate.disabled=false;form.hidden=false;reviewActions.hidden=true;};
  change.onclick=()=>{clear();status.textContent='';};
- const observer=new MutationObserver(()=>{if(!root.isConnected){clear();observer.disconnect();window.removeEventListener('pagehide',dispose);}});
- const dispose=()=>{clear();observer.disconnect();window.removeEventListener('pagehide',dispose);};
- observer.observe(content,{childList:true});window.addEventListener('pagehide',dispose,{once:true});
+ const dispose=()=>{clear();detach();window.removeEventListener('pagehide',dispose);};
+ const detach=registerSheetCleanup(content,root,dispose);window.addEventListener('pagehide',dispose,{once:true});
  form.oninput=()=>{clear();status.textContent='';};form.onchange=form.oninput;
  form.onsubmit=async event=>{
   event.preventDefault();clear();const id=++serial;controller=new AbortController();generate.disabled=true;status.textContent=m("accountCloud.preparingReport");

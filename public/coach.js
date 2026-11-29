@@ -13,6 +13,7 @@ import {escape as e} from './html.js';
 import {coachChoices,updateCoachChoices} from './dashboard-source/discover-ui.js';
 import {displayValue,displayUnit} from './dashboard-source/energy-display.js';
 import {fastingMutation as createMutation} from './fasting-source/mutation.js';
+import {registerSheetCleanup} from './shell-host.js';
 
 const choiceKeys={"Health": "discover.coach.choice.Health", "Longevity": "discover.coach.choice.Longevity", "Weight Loss": "discover.coach.choice.Weight Loss", "Weight Gain": "discover.coach.choice.Weight Gain", "Strength": "discover.coach.choice.Strength", "Build Muscle": "discover.coach.choice.Build Muscle", "Manage Condition": "discover.coach.choice.Manage Condition", "Athletic Performance": "discover.coach.choice.Athletic Performance", "Improve Mood": "discover.coach.choice.Improve Mood", "Improve Sleep": "discover.coach.choice.Improve Sleep", "Improve Energy": "discover.coach.choice.Improve Energy", "Research": "discover.coach.choice.Research", "Tracking": "discover.coach.choice.Tracking", "Accountability": "discover.coach.choice.Accountability", "Motivation": "discover.coach.choice.Motivation", "Education": "discover.coach.choice.Education", "GLP-1 Medication": "discover.coach.choice.GLP-1 Medication", "Support": "discover.coach.choice.Support", "None": "discover.coach.choice.None", "Carnivore": "discover.coach.choice.Carnivore", "Keto": "discover.coach.choice.Keto", "Low Carb": "discover.coach.choice.Low Carb", "Low Fat": "discover.coach.choice.Low Fat", "Mediterranean": "discover.coach.choice.Mediterranean", "Paleo": "discover.coach.choice.Paleo", "Pescatarian": "discover.coach.choice.Pescatarian", "Vegan": "discover.coach.choice.Vegan", "Vegetarian": "discover.coach.choice.Vegetarian", "Dairy Free": "discover.coach.choice.Dairy Free", "Gluten Free": "discover.coach.choice.Gluten Free", "Fasting": "discover.coach.choice.Fasting"};
 const choiceLabel=value=>Object.hasOwn(choiceKeys,value)?t(choiceKeys[value]):value;
@@ -25,12 +26,12 @@ export function openCoach({date,show,close,header,content,onChange=async()=>{},o
  const life=new AbortController(),alive=()=>!disposed&&root.isConnected;
  const number=value=>Number.isFinite(value)?value.toLocaleString(uiLanguage(),{maximumFractionDigits:2}):'—';
  const amount=(value,unit)=>`${number(displayValue(value,unit,data.energyUnit))} ${displayUnit(unit,data.energyUnit)}`;
- const observer=new MutationObserver(()=>{if(!root.isConnected)dispose();});observer.observe(content,{childList:true,subtree:true});
+ const detach=registerSheetCleanup(content,root,dispose);
  const unsubscribeWrites=onBackgroundWriteStatus(event=>{
   if(!event.discarded||!alive()||editor)return;
   void localCoachView().then(local=>{if(local&&alive()&&!editor){data={...data,...local};render();}});
  });
- function dispose(){if(disposed)return;disposed=true;life.abort();readController?.abort();mutation?.dispose();unsubscribeWrites();observer.disconnect();}
+ function dispose(){if(disposed)return;disposed=true;life.abort();readController?.abort();mutation?.dispose();unsubscribeWrites();detach();}
  function facts(){return result?`<section class="coach-results" aria-label="${e(dc('recordedFacts'))}"><div class="coach-result-heading"><h2>${e(dc('recordedFacts'))}</h2><span>${e(result.date)}</span></div>${result.facts.map(fact=>fact.kind==='energy'?`<article><h3>${e(dc('energyBalance'))}</h3><dl>${[['expenditure',dc('estimatedExpenditure')],['target',dc('intakeTarget')],['remaining',t('energyReport.remaining')],['balance',dc('balance')]].map(([key,label])=>`<div><dt>${label}</dt><dd>${e(amount(fact[key],'kcal'))}</dd></div>`).join('')}</dl></article>`:`<article><h3>${e(fact.kind==='recorded-water'?dc('drinkingWater'):fact.kind==='tracked-carbohydrate'?carbohydrateDisplayLabel(fact.definition,uiLanguage()):nutrientDisplayName({id:fact.nutrient,name:fact.name},uiLanguage()))}</h3><strong class="coach-value">${e(amount(fact.value,fact.unit))}</strong><span>${e(dc('targetAmount',{amount:amount(fact.target,fact.unit)}))}</span>${fact.coverage&&!fact.coverage.complete?`<small>${e(dc('partialFoods',fact.coverage))}</small>`:''}</article>`).join('')}</section><details class="coach-details"><summary>${e(dc('detailsLimits'))}</summary>${result.observations.map(row=>`<p>${e(row.text)}${row.carbohydrateDefinition!==undefined?' '+e(carbohydrateControlDescription(row.carbohydrateDefinition,uiLanguage())):''}${row.reasonCodes?.length?' '+row.reasonCodes.map(code=>e(t('energyGuidance.reason.'+code))).join(' '):''}</p>`).join('')}${result.limitations.map(text=>`<p>${e(text)}</p>`).join('')}</details>`:'';}
  function preferences(){return `<form class="coach-preferences" data-coach-preferences ${setupStep?'data-first-use':''}><header class="sheet-header coach-editor-header"><button type="button" data-coach-cancel>${e(t('common.cancel'))}</button><h2 id="sheet-title">${e(setupStep?t('discover.getStarted'):dc('goalsPreferences'))}</h2><button type="submit">${e(setupStep?t('discover.next'):t('common.save'))}</button></header><div class="coach-editor-body">${setupStep?`<p>${e(dc('coachIntro'))}</p>`: ''}${[['goals',t('coach.preferencesGoals')],['dietaryPreferences',t('discover.coach.dietaryPreferences')]].map(([key,label])=>{const chosen=coachChoices(editor[key]),all=[...new Set([...data.choices[key],...chosen])];return `<section class="coach-chip-section"><h3>${label} <span data-coach-count="${key}">(${chosen.length||t('settings.none')})</span></h3><div class="coach-chips">${all.map(value=>`<button type="button" data-choice="${key}" data-value="${e(value)}" aria-pressed="${chosen.includes(value)}">${e(choiceLabel(value))}</button>`).join('')}</div></section>`;}).join('')}<section class="coach-chip-section"><label for="coach-notes">${e(dc(setupStep?'coachNotesInstructions':'otherNotes'))}</label><textarea id="coach-notes" aria-label="${e(t('clients.notes'))}" name="notes" maxlength="2000" rows="3" ${setupStep?`placeholder="${e(dc('coachNotesExample'))}"`:''}>${e(editor.notes)}</textarea></section><small>${e(dc('preferencesTargets'))}</small></div></form>`;}
  function render(){
@@ -144,7 +145,7 @@ export function openCoachSettings({show,close,content,onChange=async()=>{}}){
  const root=content.querySelector('[data-coach-settings]');
  let data=null,draft=null,disposed=false,noteTimer=null,lastSavedKey='',writeChain=Promise.resolve();
  const life=new AbortController(),alive=()=>!disposed&&root.isConnected;
- const observer=new MutationObserver(()=>{if(!root.isConnected)dispose();});observer.observe(content,{childList:true,subtree:true});
+ const detach=registerSheetCleanup(content,root,dispose);
  const normalize=value=>({goals:(value?.goals??'').trim(),dietaryPreferences:(value?.dietaryPreferences??'').trim(),notes:(value?.notes??'').trim()});
  function persistNow(){
   clearTimeout(noteTimer);noteTimer=null;
@@ -172,7 +173,7 @@ export function openCoachSettings({show,close,content,onChange=async()=>{}}){
  function dispose(){
   if(disposed)return;
   if(noteTimer){void persistNow();}
-  disposed=true;clearTimeout(noteTimer);life.abort();unsubscribeWrites();observer.disconnect();
+  disposed=true;clearTimeout(noteTimer);life.abort();unsubscribeWrites();detach();
  }
  const unsubscribeWrites=onBackgroundWriteStatus(event=>{
   if(!event.discarded||!alive())return;

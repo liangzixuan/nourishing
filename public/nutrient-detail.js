@@ -4,6 +4,7 @@ import {displayValue,displayUnit} from './dashboard-source/energy-display.js';
 import {t,uiLanguage} from './app-language.js';
 import {coreText} from './core-cloud-messages.js';
 import {nutrientDisplayName} from './report-source/public/nutrient-language.js';
+import {registerSheetCleanup} from './shell-host.js';
 
 const number=(value,language)=>Number.isFinite(value)?value.toLocaleString(language,{maximumFractionDigits:1}):'—';
 /** A read-only sheet for either a day/selection or an explicitly filtered report. */
@@ -11,7 +12,7 @@ export function openNutrientDetail({nutrient,date,entryIds=null,options,show,hea
  const report=options!==undefined,input=report?{nutrient,options}:{date,nutrient,entryIds},controller=new AbortController();
  show(`${header(coreText('nutrient.title'))}<section class="nutrient-detail" aria-busy="true"><p class="empty" role="status">${e(coreText('loading'))}</p></section>`);
  const root=content.querySelector('.nutrient-detail');
- const observer=new MutationObserver(()=>{if(!root.isConnected){controller.abort();observer.disconnect();}});observer.observe(content,{childList:true,subtree:true});
+ const detach=registerSheetCleanup(content,root,()=>controller.abort());
  async function load(){
   root.setAttribute('aria-busy','true');
   try{
@@ -36,5 +37,5 @@ export function openNutrientDetail({nutrient,date,entryIds=null,options,show,hea
   }catch(error){if(root.isConnected&&error.name!=='AbortError'){root.innerHTML=`<p class="sheet-message" role="status">${e(error.message)}</p><button type="button" class="more-results" data-retry>${e(coreText('retry'))}</button>`;root.querySelector('[data-retry]').onclick=load;}}
   finally{if(root.isConnected)root.setAttribute('aria-busy','false');}
  }
- load();return {dispose(){controller.abort();observer.disconnect();root.replaceChildren();}};
+ load();return {dispose(){controller.abort();detach();root.replaceChildren();}};
 }

@@ -9,15 +9,16 @@ import {localWorkspaceState,localPreviewDiaryItem} from './local-engine.js';
 import {request,command,queueCommand} from './diary-api.js';
 import {escape as e} from './html.js';
 import {quantityFields,quantityValue} from './quantity.js';
+import {registerSheetCleanup} from './shell-host.js';
 const num=value=>Number.isFinite(value)?value.toLocaleString(uiLanguage(),{maximumFractionDigits:1}):'—';
 
 export function openBarcode({mode='camera',initialLookup=null,show,close,header,content,date,groups,group,onChange,onSelect,returnToPicker,onMissing=returnToPicker}){
  show('<div class="barcode-flow"></div>');const root=content.querySelector('.barcode-flow');let scanner,controller,serial=0,disposed=false,timer;
  const backEvents=new AbortController();
  const leave=returnToPicker??close;
- const dispose=()=>{if(disposed)return;disposed=true;backEvents.abort();serial++;clearTimeout(timer);controller?.abort();scanner?.dispose();observer.disconnect();};
+ const dispose=()=>{if(disposed)return;disposed=true;backEvents.abort();serial++;clearTimeout(timer);controller?.abort();scanner?.dispose();detach();};
  root.addEventListener('click',event=>{if(event.target.closest('[data-barcode-back]'))leave();});
- const observer=new MutationObserver(()=>{if(!root.isConnected)dispose();});observer.observe(content,{childList:true});
+ const detach=registerSheetCleanup(content,root,dispose);
  if(returnToPicker){
   const back=event=>{
    if(!root.isConnected||!root.closest('dialog')?.open)return;
