@@ -1,10 +1,7 @@
 import {dc} from './discover-cloud-messages.js';
 import {uiLanguage,t} from './app-language.js';
 import {escape as e} from './html.js';
-import {request,command,queueCommand} from './diary-api.js';
-import {readDeviceCache} from './device-cache.js';
-import {isBackgroundWritesRunning} from './background-writes.js';
-import {localTargetPolicyView} from './local-engine.js';
+import {readScreen,saveCommand} from './diary-api.js';
 
 const weekdays=()=>Array.from({length:7},(_,day)=>new Intl.DateTimeFormat(uiLanguage(),{weekday:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2026,10,15+day))));
 const options=(rows,value)=>rows.map(([id,label])=>`<option value="${e(id)}" ${String(value)===String(id)?'selected':''}>${e(label)}</option>`).join('');
@@ -17,13 +14,8 @@ export async function openTargetPolicies({date,show,close,header,content,onChang
  const selectedDate=typeof date==='function'?date():date;let data;
  const path='/api/target-policies?date='+selectedDate;
  show(`${header(dc('weekdayOverrides'))}<p class="empty">${t('mobileNutrientDetail.loading')}</p>`);const loading=content.firstElementChild;
- async function read(){data=await request(path);}
+ async function read(){data=await readScreen(path,{onRefresh:value=>{data=value;}});}
  try{
-  const cached=await readDeviceCache(path).catch(()=>({}));
-  if(cached.ticket&&cached.value===undefined){
-   const local=await localTargetPolicyView(selectedDate);
-   if(local&&loading.isConnected){data=local;weekdayEditor();void read().catch(()=>{});return;}
-  }
   await read();if(!loading.isConnected)return;weekdayEditor();
  }catch(error){if(loading.isConnected)content.innerHTML=header(dc('weekdayOverrides'))+`<p class="sheet-message">${e(error.message)}</p>`;}
  function editor(title,html,submit){
@@ -35,16 +27,9 @@ export async function openTargetPolicies({date,show,close,header,content,onChang
   const status=form.querySelector('[role=status]');status.textContent='';form.querySelectorAll('button').forEach(button=>button.disabled=true);
   try{
    const action=build();if(!action){menu();return;}
-   if(isBackgroundWritesRunning()){
-    const {ticket}=await readDeviceCache(path).catch(()=>({}));
-    if(ticket){
-     await queueCommand(data.revision,action.type,action.payload,{ticket});
-     Promise.resolve().then(()=>onChange?.()).catch(()=>{});
-     if(form.isConnected)menu();
-     return;
-    }
-   }
-   await command(data.revision,action.type,action.payload);await onChange?.();await read();if(form.isConnected)menu();
+   const result=await saveCommand(data.revision,action.type,action.payload,{cacheKey:path});
+   if(result?.queued){Promise.resolve().then(()=>onChange?.()).catch(()=>{});if(form.isConnected)menu();return;}
+   await onChange?.();await read();if(form.isConnected)menu();
   }
   catch(error){if(form.isConnected){status.textContent=error.message;if(error.status===409){const reload=document.createElement('button');reload.type='button';reload.textContent=dc('reloadTargets');reload.onclick=async()=>{await read();if(form.isConnected)menu();};status.append(reload);}}}
   finally{form.querySelectorAll('button').forEach(button=>button.disabled=false);}

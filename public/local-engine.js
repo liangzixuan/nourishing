@@ -1,12 +1,13 @@
-import {libraryItem,libraryCollectionView,projectProfileSettings,createDisplayView,fastingView,coachPreferencesView} from './local-diary-projection.js';
+import {libraryItem,libraryCollectionView,projectProfileSettings,createDisplayView,fastingView,coachPreferencesView,resolvePauseLife} from './local-diary-projection.js';
 import {remapWriteReferences} from './write-identities.js';
 // Local-first read & nutrition preview engine backed by the persisted IndexedDB offline snapshot.
 // Computes libraryItem and previewDiaryItem in ~1ms without network round-trips whenever the
 // referenced item is present in the local workspace snapshot; returns null to fall back to the server.
 
-import {offlineCopy} from './offline-store.js';
+import {offlineCopy,readWriteCopy} from './offline-store.js';
 import {offlineEffectiveState} from './offline-model.js';
 import {applyWriteToState} from './write-projection.js';
+import {projectSnapshotList} from './snapshot-queue.js';
 import {readDeviceCache} from './device-cache.js';
 import {accountDisplayKey} from './account-display.js';
 import {calculateSelectionNutrition} from './report-source/server/nutrition.mjs';
@@ -238,4 +239,52 @@ export async function localCoachView() {
     const coach = coachPreferencesView(view.state);
     return {revision: view.revision, setupComplete: view.state.settings.coachStarted === true || Boolean(view.state.settings.coachPreferences), preferencesRevision: coach.revision, preferences: coach.preferences, choices: {goals: COACH_GOALS, dietaryPreferences: COACH_DIETS}, energyUnit: view.state.settings.energyUnit ?? 'kcal', language: view.state.settings.appLanguage ?? 'en', _local: true};
   } catch { return null; }
+}
+
+export async function localSnapshotsView(ticket = null) {
+  const copy = await readWriteCopy().catch(() => null);
+  if (!copy || copy.locked) return null;
+  if (ticket && (copy.ownerId !== ticket.ownerId || copy.ticket.epoch !== ticket.epoch)) return null;
+  if (!copy.snapshot && !copy.pending.length) return null;
+  try {
+    return {...projectSnapshotList({items: copy.snapshot?.state?.progressSnapshots ?? [], revision: copy.snapshot?.revision}, copy), _local: true};
+  } catch { return null; }
+}
+
+export async function localPauseLifeView() {
+  const view = await localWorkspaceView();
+  if (!view?.revision) return null;
+  try { return {revision: view.revision, policy: resolvePauseLife(view.state.settings.pauseLife), _local: true}; }
+  catch { return null; }
+}
+
+export async function localViewForPath(path, ticket = null) {
+  if (typeof path !== 'string') return null;
+  let url;
+  try { url = new URL(path, 'http://localhost'); } catch { return null; }
+  const p = url.searchParams;
+  switch (url.pathname) {
+    case '/api/dashboard': return p.get('date') ? localDashboardView(p.get('date')) : null;
+    case '/api/charts': return !p.has('card') && p.get('to') ? localChartsView({to: p.get('to')}) : null;
+    case '/api/nutrition-report':
+      return p.get('from') && p.get('to')
+        ? localNutritionReportView({
+            from: p.get('from'),
+            to: p.get('to'),
+            dayFilter: p.get('dayFilter') ?? 'nonempty',
+            includeToday: p.get('includeToday') !== 'false',
+            includeSupplements: p.get('includeSupplements') !== 'false',
+          })
+        : null;
+    case '/api/display': return localDisplayView();
+    case '/api/profile-settings': return p.get('date') ? localProfileSettingsView(p.get('date')) : null;
+    case '/api/fasting': return !p.has('offset') ? localFastingView({limit: Number(p.get('limit') ?? 25)}) : null;
+    case '/api/target-policies': return p.get('date') ? localTargetPolicyView(p.get('date')) : null;
+    case '/api/repeats': return p.get('date') ? localRepeatView(p.get('date')) : null;
+    case '/api/coach/preferences': return localCoachView();
+    case '/api/library': return localLibraryView();
+    case '/api/snapshots': return localSnapshotsView(ticket);
+    case '/api/pause-life': return localPauseLifeView();
+    default: return null;
+  }
 }

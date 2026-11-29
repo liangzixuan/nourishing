@@ -4,11 +4,11 @@ import {mountChartDetail} from './chart-detail.js';
 import {mountCgmDetail} from './cgm-detail.js';
 import {escape as e} from './html.js';
 import {onBackgroundWriteStatus} from './background-writes.js';
-import {request,queueCommand} from './diary-api.js';
+import {request,readScreen,queueCommand} from './diary-api.js';
 import {readDeviceCache} from './device-cache.js';
 import {appendShellNavigation} from './app-shell.js';
 import {saveChartDefinition} from './custom-chart-editor.js';
-import {localWorkspaceState,localChartsView} from './local-engine.js';
+import {localWorkspaceState} from './local-engine.js';
 import {chartCardMarkup,mountChartPlots,validateChartView} from './chart-presentation.js';
 import {chartArrow,chartTitle} from './charts-source-view.js';
 import {openChartDefinition} from './chart-editor.js';
@@ -22,21 +22,12 @@ export function mountCharts({page,date,show,close,header,content,onChange,onRead
  const ui={show:showSheet,close,header,content,onChange,afterSave:()=>alive()?load():undefined,openDetail:detail,onEditor:editor=>{customEditor=editor;detailHost=editor.element;}};
  async function load(){
   const id=++serial;root.setAttribute('aria-busy','true');
-  let hadLocal=false;
   try{
    const apply=next=>{if(!alive()||id!==serial)return;data=validateChartView(next);render();onReady?.();};
    const path='/api/charts?'+new URLSearchParams({to:date()});
-   if(!data){
-    const cached=await readDeviceCache(path).catch(()=>({}));
-    if(cached.ticket&&cached.value===undefined){
-     const local=await localChartsView({to:date()});
-     if(local&&alive()&&id===serial){apply(local);root.removeAttribute('aria-busy');hadLocal=true;}
-    }
-   }
-   const next=await request(path,undefined,undefined,{onRefresh:next=>{if(!document.querySelector('dialog[open]'))apply(next);}});
-   if(!hadLocal||!document.querySelector('dialog[open]'))apply(next);
+   apply(await readScreen(path,{localFallback:!data,onRefresh:next=>{if(!document.querySelector('dialog[open]'))apply(next);}}));
   }
-  catch(error){if(alive()&&id===serial&&!hadLocal){plots?.dispose();root.innerHTML=`<p class="sheet-message" role="status">${e(error.message)}</p><button type="button" class="more-results" data-retry>${t('mobileSuggest.retry')}</button>`;root.querySelector('[data-retry]').onclick=load;onReady?.(false);}}
+  catch(error){if(alive()&&id===serial){plots?.dispose();root.innerHTML=`<p class="sheet-message" role="status">${e(error.message)}</p><button type="button" class="more-results" data-retry>${t('mobileSuggest.retry')}</button>`;root.querySelector('[data-retry]').onclick=load;onReady?.(false);}}
   finally{if(alive()&&id===serial)root.removeAttribute('aria-busy');}
  }
  function render(){

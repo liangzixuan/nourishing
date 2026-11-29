@@ -1,8 +1,8 @@
 import {dc} from './discover-cloud-messages.js';
-import {request,queueCommand} from './diary-api.js';
+import {request,readScreen,queueCommand} from './diary-api.js';
 import {readDeviceCache,writeDeviceCache} from './device-cache.js';
 import {isBackgroundWritesRunning} from './background-writes.js';
-import {localTargetPolicyView,localPreviewTargetPolicy,localAccountClock} from './local-engine.js';
+import {localPreviewTargetPolicy,localAccountClock} from './local-engine.js';
 import {parseEnergyExpenditure} from './report-source/server/energy-policy.mjs';
 import {validateExpenditureBreakdown} from './report-source/server/expenditure-breakdown.mjs';
 const digest=/^[a-f0-9]{64}$/;
@@ -51,27 +51,17 @@ export class TargetControlScreen{
  async load(){
   this.readController?.abort();const controller=new AbortController();this.readController=controller;this.busy=true;this.error='';this.render();
   const path='/api/target-policies?'+new URLSearchParams({date:this.date});
-  let hadLocal=false;
   try{
-   if(!this.saved){
-    const cached=await readDeviceCache(path).catch(()=>({}));
-    if(cached.ticket&&cached.value===undefined){
-     const local=await localTargetPolicyView(this.date);
-     if(local&&!this.disposed&&!controller.signal.aborted){
-      this.saved=this.capture(local);this.energyUnit=this.saved.energyUnit;this.busy=false;this.reset();this.render();hadLocal=true;
-     }
-    }
-   }
-   const raw=await request(path,undefined,controller.signal,{onRefresh:value=>this.refreshCapture?.(value)});
+   const onRefresh=value=>{
+    if(this.disposed||controller.signal.aborted)return;
+    if(this.refreshCapture)this.refreshCapture(value);
+    else if(!this.busy&&!this.session.pending&&!document.querySelector('dialog[open]')){this.saved=this.capture(value);this.energyUnit=this.saved.energyUnit;this.render();}
+   };
+   const raw=await readScreen(path,{localFallback:!this.saved,signal:controller.signal,onRefresh});
    if(this.disposed||controller.signal.aborted)return;
-   if(hadLocal){
-    if(this.refreshCapture)this.refreshCapture(raw);
-    else if(!this.busy&&!this.session.pending&&!document.querySelector('dialog[open]')){this.saved=this.capture(raw);this.energyUnit=this.saved.energyUnit;this.render();}
-   }else{
-    const value=this.capture(raw);this.saved=value;this.energyUnit=value.energyUnit;this.reset();
-   }
+   const value=this.capture(raw);this.saved=value;this.energyUnit=value.energyUnit;this.reset();
   }
-  catch(error){if(!this.disposed&&!controller.signal.aborted&&!hadLocal)this.error=error.message;}
+  catch(error){if(!this.disposed&&!controller.signal.aborted)this.error=error.message;}
   finally{if(!this.disposed&&this.readController===controller){this.busy=false;this.render();}}
  }
  async perform(change,popup){

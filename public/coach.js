@@ -4,7 +4,7 @@ import {dc} from './discover-cloud-messages.js';
 import {nutrientDisplayName} from './report-source/public/nutrient-language.js';
 import {carbohydrateDisplayLabel,carbohydrateControlDescription} from './report-source/public/carbohydrate-description.js';
 import {uiLanguage,t} from './app-language.js';
-import {request,queueCommand} from './diary-api.js';
+import {request,readScreen,queueCommand,saveCommand} from './diary-api.js';
 import {readDeviceCache} from './device-cache.js';
 import {isBackgroundWritesRunning,flushBackgroundWrites,onBackgroundWriteStatus} from './background-writes.js';
 import {localCoachView} from './local-engine.js';
@@ -72,18 +72,11 @@ export function openCoach({date,show,close,header,content,onChange=async()=>{},o
   }
   async function load(){
   readController?.abort();readController=new AbortController();busy=true;error='';retry='';render();
-  let hadLocal=false;
   try{
-   if(!data){
-    const cached=await readDeviceCache('/api/coach/preferences').catch(()=>({}));
-    if(cached.ticket&&cached.value===undefined){
-     const local=await localCoachView();
-     if(local&&alive()){data=local;hadLocal=true;if(!local.setupComplete){setupStep='choices';editor=structuredClone(local.preferences);understood=false;busy=false;render();}}
-    }
-   }
-   const next=await request('/api/coach/preferences',undefined,readController.signal);if(!alive())return;data=next;if(next.setupComplete){await ask();}else{setupStep='choices';editor=structuredClone(next.preferences);understood=false;}
+   const next=await readScreen('/api/coach/preferences',{localFallback:!data,signal:readController.signal,onRefresh:refreshed=>{if(alive()&&!editor&&refreshed?.revision)data={...data,revision:refreshed.revision};}});
+   if(!alive())return;data=next;if(next.setupComplete){await ask();}else{setupStep='choices';editor=structuredClone(next.preferences);understood=false;}
   }
-  catch(cause){if(alive()&&cause.name!=='AbortError'&&!hadLocal){error=cause.message;retry='load';}}
+  catch(cause){if(alive()&&cause.name!=='AbortError'){error=cause.message;retry='load';}}
   finally{busy=false;if(alive())render();}
  }
  async function ask(){
@@ -166,15 +159,7 @@ export function openCoachSettings({show,close,content,onChange=async()=>{}}){
   data=nextData;
   const work=writeChain.then(async()=>{
    try{
-    if(isBackgroundWritesRunning()){
-     const {ticket}=await readDeviceCache('/api/coach/preferences').catch(()=>({}));
-     if(ticket){
-      await queueCommand(nextData.revision,'coach.preferences',{preferences:projected.preferences,revision:prevRevision},{ticket,projection:{responses:{'/api/coach/preferences':nextData}}});
-      Promise.resolve().then(()=>onChange()).catch(()=>{});
-      return;
-     }
-    }
-    const result=await request('/api/workspace/command',{requestId:crypto.randomUUID(),revision:nextData.revision,type:'coach.preferences',payload:{preferences:projected.preferences,revision:prevRevision}});
+    const result=await saveCommand(nextData.revision,'coach.preferences',{preferences:projected.preferences,revision:prevRevision},{cacheKey:'/api/coach/preferences',projection:{responses:{'/api/coach/preferences':nextData}}});
     if(result?.revision&&data)data.revision=result.revision;
     Promise.resolve().then(()=>onChange()).catch(()=>{});
    }catch(error){
@@ -212,23 +197,15 @@ export function openCoachSettings({show,close,content,onChange=async()=>{}}){
  }
  async function load(){
   render();
-  let hadLocal=false;
   const apply=next=>{
    if(!alive())return;
    data=next;draft=structuredClone(next.preferences);lastSavedKey=JSON.stringify(normalize(draft));render();
   };
   try{
-   const cached=await readDeviceCache('/api/coach/preferences').catch(()=>({}));
-   if(cached.ticket&&cached.value===undefined){
-    const local=await localCoachView();
-    if(local&&alive()){apply(local);hadLocal=true;}
-   }
-   const next=await request('/api/coach/preferences',undefined,life.signal);
-   if(!alive())return;
-   if(hadLocal){if(data&&next?.revision)data.revision=next.revision;return;}
-   apply(next);
+   const next=await readScreen('/api/coach/preferences',{signal:life.signal,onRefresh:refreshed=>{if(alive()&&data&&refreshed?.revision)data.revision=refreshed.revision;}});
+   if(alive())apply(next);
   }catch(error){
-   if(alive()&&error.name!=='AbortError'&&!hadLocal){
+   if(alive()&&error.name!=='AbortError'){
     const status=root.querySelector('[role=status]');if(status)status.textContent=error.message;
    }
   }

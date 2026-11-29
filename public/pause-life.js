@@ -1,11 +1,9 @@
 import {dc} from './discover-cloud-messages.js';
 import {coreText} from './core-cloud-messages.js';
 import {t} from './app-language.js';
-import {request,queueCommand} from './diary-api.js';
+import {readScreen,queueCommand} from './diary-api.js';
 import {readDeviceCache} from './device-cache.js';
 import {currentPrivateResponseTicket} from './offline-store.js';
-import {localWorkspaceView} from './local-engine.js';
-import {resolvePauseLife} from './local-diary-projection.js';
 import {onBackgroundWriteStatus} from './background-writes.js';
 import {escape as e} from './html.js';
 
@@ -26,8 +24,7 @@ export function mountPauseLife({root,onChange=async()=>{}}){
   busy=true;error='';render();
   try{
    ticket=await owner;
-   const local=ticket?await localWorkspaceView():null;
-   const next=local?.revision?{revision:local.revision,policy:resolvePauseLife(local.state.settings.pauseLife)}:await request(path,undefined,abort.signal);
+   const next=await readScreen(path,{signal:abort.signal,onRefresh:refreshed=>{if(alive()&&view&&refreshed?.revision)view={...view,revision:refreshed.revision};}});
    if(ticket&&!await currentPrivateResponseTicket(ticket))return;
    view=next;
   }catch(cause){error=cause.message;}

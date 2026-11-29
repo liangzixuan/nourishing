@@ -4,7 +4,8 @@ import {requestErrorMessage} from './request-error.js';
 import {coreText} from './core-cloud-messages.js';
 import {cacheableRead,cachedRead} from './device-requests.js';
 import {readDeviceCache,hasCurrentDeviceOwner,invalidateDeviceCache,invalidateDeviceCachePaths} from './device-cache.js';
-import {queueBackgroundWrite,overlayPendingResponse} from './background-writes.js';
+import {queueBackgroundWrite,overlayPendingResponse,isBackgroundWritesRunning} from './background-writes.js';
+import {localViewForPath} from './local-engine.js';
 
 let pending=null;
 export const clearPending=()=>{pending=null;};
@@ -99,6 +100,31 @@ export async function command(revision,type,payload){
  const signature=JSON.stringify({revision,type,payload});if(pending?.signature!==signature)pending={signature,body:{revision,type,payload,requestId:crypto.randomUUID()}};
  const path=['cycle.import','cycle.remove'].includes(type)?'/api/cycle/'+type.split('.')[1]:type==='share.import'?'/api/library/share/import':['records.copy','records.clear-amounts','records.move-group','records.set-time','records.delete','selection.meal','selection.recipe','diary.sort-all','diary.order','group.order'].includes(type)?'/api/diary/tools/save':type==='barcode.log'?'/api/barcode/save':type==='library.retirement'?'/api/library/command':type==='entry.ingredients.adjust'?'/api/diary/ingredients/save':'/api/workspace/command';
  const result=await request(path,pending.body);pending=null;return result;
+}
+
+export async function readScreen(path,{signal,fresh=false,onRefresh,owner,localFallback=true}={}){
+ if(!fresh&&localFallback&&cacheableRead(path)){
+  const cached=await readDeviceCache(path).catch(()=>({}));
+  if(signal?.aborted)throw new DOMException('Request cancelled.','AbortError');
+  if(owner&&(cached.ticket?.ownerId!==owner.ownerId||cached.ticket?.epoch!==owner.epoch))throw new DOMException('Account changed.','AbortError');
+  if(cached.ticket&&cached.value===undefined){
+   const local=await localViewForPath(path,cached.ticket);
+   if(signal?.aborted)throw new DOMException('Request cancelled.','AbortError');
+   if(local){
+    void request(path,undefined,signal,{owner}).then(value=>{if(!signal?.aborted&&value)return onRefresh?.(value);}).catch(()=>{});
+    return local;
+   }
+  }
+ }
+ return request(path,undefined,signal,{fresh,owner,onRefresh});
+}
+
+export async function saveCommand(revision,type,payload,{path='/api/workspace/command',projection={},requestId=crypto.randomUUID(),ticket,cacheKey='/api/diary'}={}){
+ if(isBackgroundWritesRunning()){
+  const resolvedTicket=ticket??(await readDeviceCache(cacheKey).catch(()=>({}))).ticket;
+  if(resolvedTicket)return queueCommand(revision,type,payload,{path,projection,requestId,ticket:resolvedTicket});
+ }
+ return command(revision,type,payload);
 }
 
 export function queueCommand(revision,type,payload,{path='/api/workspace/command',projection={},requestId=crypto.randomUUID(),ticket}={}){

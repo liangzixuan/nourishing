@@ -2,10 +2,10 @@ import {privateImageAttributes} from './private-images.js';
 import {dc} from './discover-cloud-messages.js';
 import {uiLanguage,t} from './app-language.js';
 import {snapshotListMarkup} from './snapshot-view.js';
-import {request,readDiaryCalendarMonth,queueCommand} from './diary-api.js';
+import {readScreen,readDiaryCalendarMonth,queueCommand} from './diary-api.js';
 import {readDeviceCache} from './device-cache.js';
-import {readWriteCopy} from './offline-store.js';
-import {snapshotMediaPath,projectSnapshotList,newestSnapshot} from './snapshot-queue.js';
+import {localSnapshotsView} from './local-engine.js';
+import {snapshotMediaPath,newestSnapshot} from './snapshot-queue.js';
 import {onBackgroundWriteStatus,queueBackgroundWrite} from './background-writes.js';
 import {escape as e} from './html.js';
 import {bottomNavigation} from './dashboard-source/discover-ui.js';
@@ -42,28 +42,17 @@ export function mountSnapshots({root,date,onChange=async()=>{},onReady}){
   const serial=++readSerial;
   const apply=result=>{if(!alive()||serial!==readSerial)return;rows=result.items;revision=result.revision;render();message(rejected);onReady?.();};
   if(!rows.length)message(m('loading'));
-  let hadLocal=false;
   try{
-   const cached=await readDeviceCache('/api/snapshots');
-   const current=cached.ticket;
+   const {ticket:current}=await readDeviceCache('/api/snapshots');
    if(!alive()||serial!==readSerial)return;
    if(ticket&&(!current||ticket.ownerId!==current.ownerId||ticket.epoch!==current.epoch)){rows=[];render();return;}
    ticket=current;
-   if(!rows.length&&ticket&&cached.value===undefined){
-    const copy=await readWriteCopy().catch(()=>null);
-    if(copy&&!copy.locked&&copy.ownerId===ticket.ownerId&&copy.ticket.epoch===ticket.epoch&&(copy.snapshot||copy.pending.length)){
-     apply(projectSnapshotList({items:copy.snapshot?.state?.progressSnapshots??[],revision:copy.snapshot?.revision},copy));
-     hadLocal=true;
-    }
-   }
-   const result=await request('/api/snapshots',undefined,abort.signal,{onRefresh:result=>{if(!document.querySelector('dialog[open]'))apply(result);}});
-   if(!hadLocal||!document.querySelector('dialog[open]'))apply(result);
+   apply(await readScreen('/api/snapshots',{localFallback:!rows.length,signal:abort.signal,onRefresh:result=>{if(!document.querySelector('dialog[open]'))apply(result);}}));
   }catch(error){
-   if(!alive()||serial!==readSerial||error.name==='AbortError'||hadLocal)return;
-   const copy=(!error.status||error.status>=500)?await readWriteCopy().catch(()=>null):null;
-   if(ticket&&copy&&!copy.locked&&copy.ownerId===ticket.ownerId&&copy.ticket.epoch===ticket.epoch&&(copy.snapshot||copy.pending.length)){
-    apply(projectSnapshotList({items:copy.snapshot?.state?.progressSnapshots??[],revision:copy.snapshot?.revision},copy));
-   }else{message(error.message,true);onReady?.(false);}
+   if(!alive()||serial!==readSerial||error.name==='AbortError')return;
+   const local=(!error.status||error.status>=500)?await localSnapshotsView(ticket):null;
+   if(local)apply(local);
+   else{message(error.message,true);onReady?.(false);}
   }
  }
  function back(){if(calendar)return calendar.back();camera?.dispose();camera=null;if(!dialog)return false;dialog.close();dialog.remove();dialog=null;if(focus?.isConnected)focus.focus({preventScroll:true});return true;}

@@ -11,10 +11,10 @@ import {openStreakShare} from './streak-sharing.js';
 import {chartCardMarkup,mountChartPlots} from './chart-presentation.js';
 import {mountChartDetail} from './chart-detail.js';
 import {dashboardHealthCardsMarkup,openDashboardHealthCard} from './dashboard-health-cards.js';
-import {request,command,queueCommand} from './diary-api.js';
+import {request,readScreen,command,queueCommand} from './diary-api.js';
 import {readDeviceCache,writeDeviceCache} from './device-cache.js';
 import {accountDisplayKey} from './account-display.js';
-import {localDashboardView,localDashboardPatch} from './local-engine.js';
+import {localDashboardPatch} from './local-engine.js';
 import {onBackgroundWriteStatus,flushBackgroundWrites} from './background-writes.js';
 import {readWriteCopy} from './offline-store.js';
 import {navigationEdge} from './edge-navigation.js';
@@ -170,7 +170,6 @@ export function mountDashboard({root,date,show,close,header,content,onChange,onR
  async function load({fresh=false,silent=false}={}){
   const id=++generation,startedSerial=editSerial;
   controller?.abort();controller=new AbortController();
-  let hadLocal=false;
   try{
    const apply=next=>{
     if(!alive()||id!==generation||startedSerial!==editSerial)return;
@@ -182,18 +181,10 @@ export function mountDashboard({root,date,show,close,header,content,onChange,onR
     onReady?.();
     void ownerTicket.then(ticket=>{if(ticket)void import('./local-chart-projection.js').catch(()=>{});});
    };
-   const path=dashboardPath();
-   if(!fresh&&!data){
-    const cached=await readDeviceCache(path).catch(()=>({}));
-    if(cached.ticket&&cached.value===undefined){
-     const local=await localDashboardView(date());
-     if(local&&alive()&&id===generation&&startedSerial===editSerial){apply(local);hadLocal=true;}
-    }
-   }
-   const next=await request(path,undefined,controller.signal,{fresh,onRefresh:refreshed=>{if(!modalOpen())apply(refreshed);}});
-   if(!hadLocal||!modalOpen())apply(next);
+   const next=await readScreen(dashboardPath(),{fresh,localFallback:!data,signal:controller.signal,onRefresh:refreshed=>{if(!modalOpen())apply(refreshed);}});
+   apply(next);
   }catch(error){
-   if(alive()&&!controller.signal.aborted&&id===generation&&!silent&&!hadLocal){failure(error);onReady?.(false);}
+   if(alive()&&!controller.signal.aborted&&id===generation&&!silent){failure(error);onReady?.(false);}
   }
  }
  function updatePtr(height,state,dragging=false){

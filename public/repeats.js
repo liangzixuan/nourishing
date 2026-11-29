@@ -3,10 +3,10 @@ import {uiLanguage,t} from './app-language.js';
 import {fc} from './food-cloud-messages.js';
 import {mobileRepeatsHeader,mobileRepeatsMarkup,MobileRepeatList,mobileRepeatForm,MobileRepeatEditor} from './repeat-source/mobile-repeats.js';
 import {icon} from './repeat-source/icons.js';
-import {request,command,queueCommand} from './diary-api.js';
+import {request,readScreen,command,queueCommand} from './diary-api.js';
 import {readDeviceCache} from './device-cache.js';
 import {isBackgroundWritesRunning} from './background-writes.js';
-import {localLibraryItem,localRepeatView,localWorkspaceState} from './local-engine.js';
+import {localLibraryItem,localWorkspaceState} from './local-engine.js';
 import {escape as e} from './html.js';
 import {openBarcode} from './barcode.js';
 import {mountFoodPicker} from './food-picker.js';
@@ -38,27 +38,14 @@ export function mountRepeats({page, show, close, header, content, date, headerRo
     const id = ++serial;
     if(!data)root.innerHTML = `<p class="empty">${e(t("mobileNutrientDetail.loading"))}</p>`;
     const url = path();
-    let hadLocal = false;
     try {
-      const apply=result=>{if(alive()&&id===serial){data={...result,groups:diaryGroups(result.groups)};render();}};
-      if (!fresh && !data) {
-        const cached = await readDeviceCache(url).catch(() => ({}));
-        if (cached.ticket && cached.value === undefined) {
-          const local = await localRepeatView(date());
-          if (local && alive() && id === serial) { apply(local); hadLocal = true; }
-        }
-      }
-      const result = await request(url,undefined,undefined,{fresh,onRefresh:apply});
+      const apply=result=>{if(alive()&&id===serial){data={...result,groups:diaryGroups(result.groups)};if(!editorController&&!detailForm)render();}};
+      const result = await readScreen(url,{fresh,localFallback:!data,onRefresh:apply});
       if (!alive() || id !== serial) return;
-      if (!hadLocal || !editorController && !detailForm) {
-        data = {...result,groups:diaryGroups(result.groups)};
-        render();
-      } else {
-        data = {...result,groups:diaryGroups(result.groups)};
-      }
+      data = {...result,groups:diaryGroups(result.groups)};
+      render();
       return true;
     } catch (error) {
-      if (hadLocal) return true;
       if (alive() && id === serial) {
         root.innerHTML = `<p class="sheet-message" role="status">${e(error.message)}</p><button type="button" class="more-results">${e(t("mobileSuggest.retry"))}</button>`;
         root.querySelector('button').onclick = reload;

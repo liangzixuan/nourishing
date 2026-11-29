@@ -1,6 +1,5 @@
 import {onBackgroundWriteStatus} from './background-writes.js';
-import {localWorkspaceState,localDisplayView,localDashboardView,localDashboardPatch} from './local-engine.js';
-import {readDeviceCache} from './device-cache.js';
+import {localWorkspaceState,localDashboardPatch} from './local-engine.js';
 import {editDiaryGroupSlot} from './local-group-rename.js';
 import {renderDashboardSettings} from './dashboard-settings.js';
 import {streakSettingsMarkup} from './dashboard-source/discover-settings-ui.js';
@@ -9,7 +8,7 @@ import {applyAppLanguage,t} from './app-language.js';
 import {coreText} from './core-cloud-messages.js';
 import {mountPauseLife} from './pause-life.js';
 import {applyFontPreferences} from './font-presentation.js';
-import {request,queueCommand} from './diary-api.js';
+import {readScreen,queueCommand} from './diary-api.js';
 import {applyTheme} from './appearance.js';
 import {moreBackHeader} from './more-source/menu-view.js';
 import {MobileDisplay} from './display-source/mobile-display.js';
@@ -36,18 +35,10 @@ export function mountDisplay({root,headerRoot,initialSetting,onChange=async()=>{
     }
    }
   };
-  let hadLocal=false;
   try{
-   const cached=await readDeviceCache('/api/display').catch(()=>({}));
-   if(cached.ticket&&cached.value===undefined){
-    const local=await localDisplayView();
-    if(local&&alive()){mount(local);hadLocal=true;}
-   }
-   const next=await request('/api/display',undefined,abort.signal);
-   if(!alive())return;
-   if(hadLocal){if(view&&next?.revision)view={...view,revision:next.revision};return;}
-   mount(next);
-  }catch(error){if(!alive()||hadLocal)return;root.replaceChildren();const status=document.createElement('p');status.className='mds-status';status.setAttribute('role','status');status.textContent=error.message;const retry=document.createElement('button');retry.className='mds-row';retry.textContent=coreText('retry');retry.onclick=load;root.append(status,retry);}}
+   const next=await readScreen('/api/display',{signal:abort.signal,onRefresh:refreshed=>{if(alive()&&view&&refreshed?.revision)view={...view,revision:refreshed.revision};}});
+   if(alive())mount(next);
+  }catch(error){if(!alive())return;root.replaceChildren();const status=document.createElement('p');status.className='mds-status';status.setAttribute('role','status');status.textContent=error.message;const retry=document.createElement('button');retry.className='mds-row';retry.textContent=coreText('retry');retry.onclick=load;root.append(status,retry);}}
  function destination(id,option){if(!['pauseLife','dashboard','water'].includes(id))return;controller?.dispose();controller=null;if(id==='dashboard'){openDashboardSettings(option);return;}if(id==='water'){if(headerRoot)headerRoot.innerHTML=moreBackHeader(waterText('settings'));child=mountWaterSettings({root,settings:view.settings,groups:view.settings.groups,onSave:save});return;}if(headerRoot)headerRoot.innerHTML=moreBackHeader(t('mobileDisplay.pauseLife'));child=mountPauseLife({root,onChange});}
  function openDashboardSettings({control,section}={}){
   let active=true,dashboard,screen=section??'settings',saving=Promise.resolve();const path='/api/dashboard?'+new URLSearchParams({date:date()});
@@ -70,23 +61,15 @@ export function mountDisplay({root,headerRoot,initialSetting,onChange=async()=>{
   }
   root.textContent=coreText('loading');
   (async()=>{
-   let hadLocal=false;
    const applyDashboard=value=>{
     if(!current())return;
     dashboard=value;render();
     if(control){const key=CSS.escape(control);root.querySelector('[data-widget="'+key+'"],[data-pref="'+key+'"]')?.focus();}
    };
    try{
-    const cached=await readDeviceCache(path).catch(()=>({}));
-    if(cached.ticket&&cached.value===undefined){
-     const local=await localDashboardView(date());
-     if(local&&current()){applyDashboard(local);hadLocal=true;}
-    }
-    const next=await request(path,undefined,abort.signal);
-    if(!current())return;
-    if(hadLocal){if(dashboard&&next?.revision)dashboard.revision=next.revision;return;}
-    applyDashboard(next);
-   }catch(error){if(current()&&!hadLocal)root.textContent=error.message;}
+    const next=await readScreen(path,{signal:abort.signal,onRefresh:refreshed=>{if(current()&&dashboard&&refreshed?.revision)dashboard.revision=refreshed.revision;}});
+    if(current())applyDashboard(next);
+   }catch(error){if(current())root.textContent=error.message;}
   })();
  }
  async function save(patch,type='display.save'){

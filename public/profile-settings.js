@@ -2,10 +2,10 @@ import {nutrientDisplayName} from './report-source/public/nutrient-language.js';
 import {chartMetricLabel} from './charts-source-view.js';
 import {dc} from './discover-cloud-messages.js';
 import {uiLanguage,t} from './app-language.js';
-import {request,queueCommand} from './diary-api.js';
+import {request,readScreen,queueCommand} from './diary-api.js';
 import {readDeviceCache} from './device-cache.js';
 import {isBackgroundWritesRunning} from './background-writes.js';
-import {localProfileSettingsView,localWorkspaceView} from './local-engine.js';
+import {localWorkspaceView} from './local-engine.js';
 import {applyProfileSettingsProjection,projectProfileSettings} from './local-diary-projection.js';
 import {escape as e} from './html.js';
 import {openProfileEditor,profileSexLabel} from './profile-editor.js';
@@ -28,19 +28,10 @@ export function mountProfile({page,headerRoot,initialField,...ui}){
  async function load(fresh=false){
   root.setAttribute('aria-busy','true');
   const path='/api/profile-settings?date='+encodeURIComponent(date());
-  let hadLocal=false;
   try{
    const apply=value=>{if(alive()){data=value;render();if(initialField){const field=initialField;initialField=null;editField(field);}}};
-   if(!fresh&&!data){
-    const cached=await readDeviceCache(path).catch(()=>({}));
-    if(cached.ticket&&cached.value===undefined){
-     const local=await localProfileSettingsView(date());
-     if(local&&alive()){apply(local);root.setAttribute('aria-busy','false');hadLocal=true;}
-    }
-   }
-   const value=await request(path,null,abort.signal,{fresh,onRefresh:value=>{if(!editor)apply(value);}});
-   if(!hadLocal||!editor)apply(value);
-  }catch(error){if(alive()&&!hadLocal){root.innerHTML='<p class="empty" role="status">'+e(error.message)+`</p><button class="profile-retry" data-profile-reload>${t('mobileSuggest.retry')}</button>`;}}
+   apply(await readScreen(path,{fresh,localFallback:!data,signal:abort.signal,onRefresh:value=>{if(!editor)apply(value);}}));
+  }catch(error){if(alive()){root.innerHTML='<p class="empty" role="status">'+e(error.message)+`</p><button class="profile-retry" data-profile-reload>${t('mobileSuggest.retry')}</button>`;}}
   finally{if(alive())root.setAttribute('aria-busy','false');}
  }
  const changed=async next=>{if(next){data=next;if(alive())render();void ui.onChange?.();return;}await ui.onChange?.();if(alive())await load(true);};
@@ -58,19 +49,10 @@ export function mountProfile({page,headerRoot,initialField,...ui}){
 export async function openProfileSettings({date,show,close,header,content,onChange=async()=>{},initialScreen,onDone}){
  const selectedDate=typeof date==='function'?date():date;let data;
  const path='/api/profile-settings?date='+encodeURIComponent(selectedDate);
- const read=async()=>{data=await request(path);};
+ const read=async()=>{data=await readScreen(path,{onRefresh:value=>{data=value;}});};
  const openInitial=()=>({energy:energyEditor,references:referenceEditor,body:bodyEditor}[initialScreen]??menu)();
  show(`${header(dc('profileBody'))}<p class="empty">${t('mobileNutrientDetail.loading')}</p>`);const loading=content.lastElementChild;
  try{
-  const cached=await readDeviceCache(path).catch(()=>({}));
-  if(cached.ticket&&cached.value===undefined){
-   const local=await localProfileSettingsView(selectedDate);
-   if(local&&loading.isConnected){
-    data=local;openInitial();
-    void read().catch(()=>{});
-    return;
-   }
-  }
   await read();if(loading.isConnected)openInitial();
  }catch(error){if(loading.isConnected)loading.textContent=error.message;}
  function menu(){
