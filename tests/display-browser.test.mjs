@@ -24,7 +24,7 @@ test('Display source controls change the production Diary and persist with cance
   diaryCalendar:async(_,input)=>{if(calendarHold)await calendarHold;if(calendarFail){calendarFail=false;throw {code:503,publicMessage:'Calendar unavailable'};}return diaryCalendarView(ws.data.state(),input,ws.clock);},
   workspaceCommand:async(_,input)=>{if(writeWait)await writeWait;writes.push(structuredClone(input));if(reject){reject=false;throw {code:400,publicMessage:'Setting could not be saved'};}const result=await ws.store.command(input);if(lose){lose=false;lostPacket=structuredClone(input);lostWriteCount=writes.length;throw {code:503,publicMessage:'Save reply interrupted'};}return result;},
  }});
- const fixture=ws.data;
+ const {data:fixture,store}=ws;
  const app=await startTestBrowserApp({service:ws.service,colorScheme:'dark',csp:true});
  const {page,base,errors}=app;
  try{
