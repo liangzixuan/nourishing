@@ -125,7 +125,10 @@ export async function acknowledgeBackgroundWrite(expected,id,result){
    copy.revision++;accounts.put(copy);return;
   }
   const identities=writeReceiptIdentities(row,result);
-  if(copy.snapshot?.state)applyWriteToState(copy.snapshot.state,row,result);
+  if(copy.snapshot?.state){
+   applyWriteToState(copy.snapshot.state,row,result);
+   if(/^[a-f0-9]{64}$/.test(result?.revision??''))copy.snapshot.revision=result.revision;
+  }
   copy.recordIds={...copy.recordIds,...identities};
   copy.pending=copy.pending.filter(item=>item.command.operationId!==id);
   for(const item of copy.pending){remapWriteReferences(item,identities);remapDiaryReviewIdentities(item.projection?.diaryReview,identities);}

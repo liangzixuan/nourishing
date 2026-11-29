@@ -4,6 +4,7 @@ import {offlineCopy,currentPrivateResponseTicket} from './offline-store.js';
 import {offlineEffectiveState} from './offline-model.js';
 import {fastingView} from './local-diary-projection.js';
 import {request,readScreen,queueCommand} from './diary-api.js';
+import {readDeviceCache} from './device-cache.js';
 import {onBackgroundWriteStatus} from './background-writes.js';
 import {prepareFastingWrite} from './fasting-source/device.js';
 import {fastingScreenMarkup,fastingHistoryMarkup,fastingHelpLink} from './fasting-source/discover-fasting.js';

@@ -73,7 +73,7 @@ export function openCoach({date,show,close,header,content,onChange=async()=>{},o
   async function load(){
   readController?.abort();readController=new AbortController();busy=true;error='';retry='';render();
   try{
-   const next=await readScreen('/api/coach/preferences',{localFallback:!data,signal:readController.signal,onRefresh:refreshed=>{if(alive()&&!editor&&refreshed?.revision)data={...data,revision:refreshed.revision};}});
+   const next=await readScreen('/api/coach/preferences',{localFallback:!data,signal:life.signal,onRefresh:refreshed=>{if(alive()&&refreshed?.revision)data={...data,revision:refreshed.revision,...(!editor?{preferences:refreshed.preferences,preferencesRevision:refreshed.preferencesRevision,setupComplete:refreshed.setupComplete}:{})};}});
    if(!alive())return;data=next;if(next.setupComplete){await ask();}else{setupStep='choices';editor=structuredClone(next.preferences);understood=false;}
   }
   catch(cause){if(alive()&&cause.name!=='AbortError'){error=cause.message;retry='load';}}
