@@ -1,3 +1,4 @@
+import {enableDialogLightDismiss} from '../dialog-light-dismiss.js';
 import {mealActionText} from '../meal-action-messages.js';
 import {escape as e} from './discover-ui.js';
 import {formatMessage} from './message-format.js';
@@ -38,10 +39,10 @@ export class MobileLibrarySheet{
 
   root.addEventListener('cancel',event=>{event.preventDefault();this.close();});
   root.addEventListener('close',()=>this.close());
+  enableDialogLightDismiss(root,()=>this.close());
   root.addEventListener('click',event=>{
    const button=event.target.closest('[data-sheet-choice]');
-   if(button){event.preventDefault();event.stopPropagation();const choice=button.dataset.sheetChoice;this.close();onChoose(choice);return;}
-   if(event.target===root){const rect=root.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)this.close();}
+   if(button){event.preventDefault();event.stopPropagation();const choice=button.dataset.sheetChoice;this.close();onChoose(choice);}
   });
   document.body.append(root);root.showModal();root.querySelector('button')?.focus();
  }

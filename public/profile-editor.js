@@ -1,4 +1,5 @@
 import {WheelColumn} from './fasting-source/mobile-datetime-picker.js';
+import {enableDialogLightDismiss,setDialogDismissible} from './dialog-light-dismiss.js';
 import {uiLanguage,t} from './app-language.js';
 import {dc} from './discover-cloud-messages.js';
 import {escape as e} from './html.js';
@@ -65,22 +66,24 @@ export function openProfileEditor({kind,data,date,onSaved,onClose}){
   if(kind==='height')wheel('height',heights(),form.elements.value.value,title,v=>{form.elements.value.value=v;});
   wheel('unit',units.map(u=>({value:u,label:l[u==='lbs'?'lb':u]??u})),unit,t('mobileBiometric.unit'),next=>{const input=form.elements.value;if(input.value!==''){const converted=Number(input.value)*unitFactors[kind][unit]/unitFactors[kind][next];input.value=String(Number(converted.toFixed(6)));}unit=next;dialog.querySelector('[data-profile-unit]').textContent=kind==='weight'?weightSuffix(unit):unit;if(kind==='height')wheels.height.setItems(heights(),form.elements.value.value);});
  }
- function close(){if(closed||busy)return;closed=true;for(const item of Object.values(wheels))item.dispose();dialog.close();dialog.remove();if(focus?.isConnected)focus.focus({preventScroll:true});onClose?.();}
+ function close(){if(closed||busy)return;closed=true;for(const item of Object.values(wheels))item.dispose();if(dialog.open)dialog.close();dialog.remove();if(focus?.isConnected)focus.focus({preventScroll:true});onClose?.();}
  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
- dialog.addEventListener('click',event=>{if(event.target.closest('[data-profile-cancel]'))close();if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close();}});
+ dialog.addEventListener('close',()=>close());
+ enableDialogLightDismiss(dialog,close,{canDismiss:()=>!busy});
+ dialog.addEventListener('click',event=>{if(event.target.closest('[data-profile-cancel]'))close();});
  function action(){
   if(kind==='age'){for(const key of ['year','month','day'])parts[key]=wheels[key].read();return {type:'profileSettings.demographic',payload:{field:'birthDate',value:`${String(parts.year).padStart(4,'0')}-${pad(parts.month)}-${pad(parts.day)}`,date}};}
   if(kind==='sex')return {type:'profileSettings.demographic',payload:{field:'sex',value:wheels.sex.read(),date}};
   if(kind==='height')form.elements.value.value=wheels.height.read();
   return {type:'profileSettings.measurement',payload:{kind,value:Number(form.elements.value.value),unit,date,time:new Date().toTimeString().slice(0,5)}};
  }
- form.onsubmit=async event=>{event.preventDefault();if(busy||conflict)return;busy=true;status.textContent='';
+ form.onsubmit=async event=>{event.preventDefault();if(busy||conflict)return;busy=true;setDialogDismissible(dialog,false);status.textContent='';
   try{const candidate=pending??{revision:data.revision,requestId:crypto.randomUUID(),...action()};form.querySelectorAll('button,input').forEach(n=>n.disabled=true);fields.inert=true;
    let state=await localWorkspaceState();if(!state){status.textContent=t('mobileNutrientDetail.loading');await ensureDeviceSnapshot();state=await localWorkspaceState();}
    const next=projectProfileEdit(data,candidate,state);pending=candidate;await queueCommand(pending.revision,pending.type,pending.payload,{requestId:pending.requestId,projection:{responses:{['/api/profile-settings?date='+encodeURIComponent(date)]:next}}});if(closed)return;busy=false;close();onSaved?.(next);}
   catch(error){if(closed)return;status.textContent=error.message;conflict=error.status===409;if(error.status>=400&&error.status<500&&error.status!==408)pending=null;
    if(conflict){const reload=document.createElement('button');reload.type='button';reload.textContent=dc('reloadSettings');reload.dataset.profileReload='';reload.onclick=async()=>{await onSaved?.();close();};status.append(reload);}
-  }finally{busy=false;if(!closed){form.querySelectorAll('button').forEach(n=>n.disabled=false);form.querySelector('[type=submit]').disabled=conflict;form.querySelector('[type=submit]').textContent=pending?t('mobileSuggest.retry'):t('common.save');form.querySelectorAll('input').forEach(n=>n.disabled=Boolean(pending)||conflict);fields.inert=Boolean(pending)||conflict;}}
+  }finally{busy=false;if(!closed){setDialogDismissible(dialog,true);form.querySelectorAll('button').forEach(n=>n.disabled=false);form.querySelector('[type=submit]').disabled=conflict;form.querySelector('[type=submit]').textContent=pending?t('mobileSuggest.retry'):t('common.save');form.querySelectorAll('input').forEach(n=>n.disabled=Boolean(pending)||conflict);fields.inert=Boolean(pending)||conflict;}}
  };
  return {close,dispose(){busy=false;close();}};
 }

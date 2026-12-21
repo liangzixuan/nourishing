@@ -13,5 +13,5 @@ export function matchesBiometric(row,metric){return metric?.kind==='biometric'&&
 /** All finite readings, ordered by date then saved source order. */
 export function biometricObservations(rows,metric){
   if(!Array.isArray(rows))invalid('Biometric observations require daily rows.');const parsed=parseBiometricMetric(metric);
-  return rows.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))).flatMap(day=>(day?.biometrics??[]).filter(row=>matchesBiometric(row,parsed)&&Number.isFinite(row.value)).map(row=>({date:day.date,value:row.value,...(typeof row.time==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(row.time)?{time:row.time}:{})})));
+  return rows.toSorted((a,b)=>String(a.date).localeCompare(String(b.date))).flatMap(day=>(day?.biometrics??[]).filter(row=>matchesBiometric(row,parsed)&&Number.isFinite(row.value)).map(row=>({date:day.date,value:row.value,...(typeof row.time==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(row.time)?{time:row.time}:{})})));
 }

@@ -24,7 +24,7 @@ export class TargetSetupPanel{
     if(session.pending){this.loading=false;this.restore();}else void this.load();
   }
   dispose(){this.disposed=true;this.controller?.abort();if(this.session.listener===this.listener)this.session.listener=null;for(const [event,fn]of [['input',this.input],['change',this.change],['submit',this.submit],['click',this.click]])this.root.removeEventListener(event,fn);}
-  invalidate(){this.controller?.abort();this.plan=null;this.result.innerHTML='';this.error.hidden=true;this.controls();}
+  invalidate(){this.controller?.abort();this.plan=null;this.result.replaceChildren();this.error.hidden=true;this.controls();}
   updateMethod(){const adult=this.form.elements.method.value==='adult_eer';this.root.querySelector('[data-adult-energy]').hidden=!adult;this.root.querySelector('[data-manual-energy]').hidden=adult;this.form.elements.calories.disabled=adult;this.root.querySelectorAll('[data-adult-energy] input,[data-adult-energy] select').forEach(input=>{input.disabled=!adult;});}
   updateUnits(){const metric=this.form.elements.units.value==='metric';this.root.querySelector('[data-height-label]').textContent=this.m(metric?'heightCm':'heightIn');this.root.querySelector('[data-weight-label]').textContent=this.m(metric?'weightKg':'weightLb');}
   inputs(){const data=new FormData(this.form),percentages=Object.fromEntries(["carbs","protein","fat"].map(key=>[key,Number(data.get('percent:'+key))]));return data.get('method')==='manual'?{method:'manual',calories:convertEnergy(Number(data.get('calories')),this.energyUnit,'kcal'),percentages}:{method:'adult_eer',adultScope:data.get('adultScope')==="on",age:Number(data.get('age')),height:Number(data.get("height")),weight:Number(data.get("weight")),units:data.get('units'),equation:data.get('equation'),activity:data.get('activity'),percentages};}
@@ -33,7 +33,7 @@ export class TargetSetupPanel{
   async load(){if(this.disposed||this.session.pending)return;this.invalidate();this.loading=true;const controller=new AbortController();this.controller=controller;this.controls();const path='/api/target-policies?'+new URLSearchParams({date:this.date});const applyView=view=>{if(!/^[a-f0-9]{64}$/.test(view.revision))throw Error(dc('targetsLoad'));this.revision=view.revision;this.energyUnit=parseEnergyUnit(view.energyUnit);this.root.querySelector('[data-energy-label]').textContent=this.m('dailyEnergy',{unit:this.energyUnit});this.form.elements.calories.min=convertEnergy(0.01,'kcal',this.energyUnit);};try{const view=await readScreen(path,{signal:controller.signal,onRefresh:next=>{if(!this.disposed&&!controller.signal.aborted)applyView(next);}});if(this.disposed||controller.signal.aborted)return;applyView(view);}catch(error){if(!controller.signal.aborted)this.showError(error.message);}finally{if(this.controller===controller){this.loading=false;this.controller=null;this.controls();}}}
   async preview(){
     if(this.disposed||this.loading||this.pending||this.session.pending||!this.form.reportValidity())return;
-    const controller=new AbortController(),input=this.inputs();this.controller=controller;this.pending='preview';this.plan=null;this.result.innerHTML='';this.error.hidden=true;this.controls();
+    const controller=new AbortController(),input=this.inputs();this.controller=controller;this.pending='preview';this.plan=null;this.result.replaceChildren();this.error.hidden=true;this.controls();
     try{
      let result;
      if(isBackgroundWritesRunning()){const {ticket}=await readDeviceCache('/api/diary').catch(()=>({}));if(ticket)result=await localPreviewTargetPolicy({date:this.date,type:'targetPolicy.setup',payload:{input,confirmed:true}});}
@@ -51,7 +51,7 @@ export class TargetSetupPanel{
       const payload={input:structuredClone(this.plan.input),confirmed:true};
       try{
        await queueCommand(this.revision,'targetPolicy.setup',payload,{ticket});
-       if(!this.disposed){this.plan=null;this.result.innerHTML='';this.controls();}
+       if(!this.disposed){this.plan=null;this.result.replaceChildren();this.controls();}
        Promise.resolve().then(()=>this.onSaved({ok:true,queued:true})).catch(()=>{});
       }catch(error){if(!this.disposed)this.showError(error.message);}
       return;
@@ -60,8 +60,8 @@ export class TargetSetupPanel{
     if(retry){if(pending?.phase!=="unknown")return;}else{if(pending||!this.plan||!this.root.querySelector('[name=confirmed]')?.checked)return;pending={phase:'saving',plan:structuredClone(this.plan),energyUnit:this.energyUnit,body:{requestId:crypto.randomUUID(),revision:this.revision,type:'targetPolicy.setup',payload:{input:structuredClone(this.plan.input),confirmed:true}}};this.session.pending=pending;}
     pending.phase='saving';this.error.hidden=true;this.controls();let saved;
     try{const result=await request('/api/workspace/command',pending.body);if(result?.ok!==true||!/^[a-f0-9]{64}$/.test(result.revision))throw Error(this.m("unknown"));saved=result;this.session.pending=null;}
-    catch(error){if(error.status>=400&&error.status<500){this.session.pending=null;this.plan=null;if(!this.disposed)this.result.innerHTML='';}else pending.phase="unknown";if(!this.disposed)this.showError(error.message);else this.session.listener?.();}
+    catch(error){if(error.status>=400&&error.status<500){this.session.pending=null;this.plan=null;if(!this.disposed)this.result.replaceChildren();}else pending.phase="unknown";if(!this.disposed)this.showError(error.message);else this.session.listener?.();}
     finally{this.controls();}
-    if(saved){if(!this.disposed){this.plan=null;this.result.innerHTML='';await this.load();}else this.session.listener?.();try{await this.onSaved(saved);}catch{this.showError(this.m('notificationFailed'));}}
+    if(saved){if(!this.disposed){this.plan=null;this.result.replaceChildren();await this.load();}else this.session.listener?.();try{await this.onSaved(saved);}catch{this.showError(this.m('notificationFailed'));}}
   }
 }

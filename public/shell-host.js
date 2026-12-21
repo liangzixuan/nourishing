@@ -1,4 +1,5 @@
 import {hasAppBack,pushBackHandler,requestAppBack} from './back-history.js';
+import {enableDialogLightDismiss} from './dialog-light-dismiss.js';
 import {activeOverlay,bindEdgeNavigation,dismissOverlay} from './edge-navigation.js';
 import {t} from './app-language.js';
 import {escape as e} from './html.js';
@@ -90,7 +91,7 @@ export function createSheetHost({sheet,content,dateBar}){
    sheetBackHandle=null;
    handle.release();
   }
-  sheet.close();
+  if(sheet.open)sheet.close();
   if(pointerAddTrigger&&document.activeElement===pointerAddTrigger)pointerAddTrigger.blur();
   pointerAddTrigger=null;
   content.replaceChildren();
@@ -109,12 +110,14 @@ export function createSheetHost({sheet,content,dateBar}){
   else if(window.dispatchEvent(new CustomEvent('nourishing-back',{cancelable:true})))requestAppBack();
  }
 
+ enableDialogLightDismiss(sheet,requestSheetExit,{
+  canDismiss:()=>sheet.dispatchEvent(new Event('nourishing-before-exit',{cancelable:true})),
+ });
  sheet.addEventListener('click',event=>{
-  if(event.target===sheet){
-   const r=sheet.getBoundingClientRect();
-   if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close();
-  }
   if(event.target.closest('[data-close]'))close();
+ });
+ sheet.addEventListener('close',()=>{
+  if(!sheet.open&&(sheetBackHandle||activeCleanup||cleanups.size||content.childNodes.length))close();
  });
 
  sheet.addEventListener('cancel',event=>{

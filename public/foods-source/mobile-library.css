@@ -47,3 +47,4 @@ body.discover-mobile .ml-sheet::backdrop{backdrop-filter:none;background:rgb(0 0
 .ml-action-rows.ml-sheet button{min-height:56px;gap:32px;padding:8px 16px;font-size:calc(15rem / 18)}
 .ml-action-rows.ml-sheet svg,.ml-action-rows.ml-sheet img{width:24px;height:24px;flex:none}
 .ml-action-rows.ml-sheet img{filter:var(--mobile-icon-filter)}
+.ml-list>.ml-row:nth-child(n+20){content-visibility:auto;contain-intrinsic-size:auto none auto 60px}

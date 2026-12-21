@@ -37,7 +37,7 @@ export function createReminderSchedulePanel({getData,refresh,notify}){
  function matches(saved,wanted){
   if(!saved)return false;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  return saved.label===wanted.label.trim()&&saved.kind===wanted.kind&&saved.timeZone===wanted.timeZone.trim()&&saved.enabled===wanted.enabled&&saved.time===(wanted.time??null)&&same(saved.foodCondition??null,wanted.foodCondition??null)&&same(saved.weightMetric??null,wanted.weightMetric??null)&&(wanted.kind!=='daily'||same(saved.days,[...wanted.days].sort((a,b)=>a-b)));
+  return saved.label===wanted.label.trim()&&saved.kind===wanted.kind&&saved.timeZone===wanted.timeZone.trim()&&saved.enabled===wanted.enabled&&saved.time===(wanted.time??null)&&same(saved.foodCondition??null,wanted.foodCondition??null)&&same(saved.weightMetric??null,wanted.weightMetric??null)&&(wanted.kind!=='daily'||same(saved.days,wanted.days.toSorted((a,b)=>a-b)));
  }
  async function reload(){
   await refresh();if(!pending)return;

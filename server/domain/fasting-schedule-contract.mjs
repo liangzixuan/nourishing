@@ -22,5 +22,5 @@ export function parseFastingRepeat(value){
   const date=new Date(value.untilDate+'T00:00:00Z');if(!Number.isFinite(+date)||date.toISOString().slice(0,10)!==value.untilDate)fail();
  }
  if(value.recurrence==='once')return null;
- return {recurrence:value.recurrence,interval:value.interval??1,days:[...value.days].sort((a,b)=>a-b),untilDate:value.untilDate,...(value.custom?{custom:true}:{})};
+ return {recurrence:value.recurrence,interval:value.interval??1,days:value.days.toSorted((a,b)=>a-b),untilDate:value.untilDate,...(value.custom?{custom:true}:{})};
 }

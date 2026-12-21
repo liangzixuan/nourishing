@@ -1,4 +1,5 @@
 import {pushBackHandler} from '../back-history.js';
+import {enableDialogLightDismiss} from '../dialog-light-dismiss.js';
 import {escape as e} from '../html.js';
 import {formatMessage} from './message-format.js';
 import {visibleDiaryCalendarKinds} from './diary-calendar.mjs';
@@ -8,7 +9,9 @@ export class MobileDiaryCalendar {
  constructor({loadMonth,date,language,onChoose,onClose,showDiaryMarkers=true,label,className}){
   Object.assign(this,{loadMonth,showDiaryMarkers,selected:date,month:date.slice(0,7),language,onChoose,onClose});this.focus=document.activeElement;this.dialog=document.createElement('dialog');this.dialog.className='mdc-dialog';if(className)this.dialog.classList.add(className);this.dialog.setAttribute('aria-label',label??formatMessage(language,'mobileDisplay.calendar'));
   this.text=(key,values)=>formatMessage(language,'mobileDisplay.'+key,values);this.dialog.addEventListener('cancel',event=>{event.preventDefault();this.back()});
-  this.dialog.addEventListener('click',event=>{const button=event.target.closest('button');if(button?.dataset.mdcDate){this.selected=button.dataset.mdcDate;this.render();this.dialog.querySelector(`[data-mdc-date="${this.selected}"]`)?.focus({preventScroll:true})}if(button?.dataset.mdcMonth){const d=new Date(this.month+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+Number(button.dataset.mdcMonth));if(d.getUTCFullYear()>=1&&d.getUTCFullYear()<=9999){this.month=d.toISOString().slice(0,7);this.render();void this.refreshMonth()}}if(button?.hasAttribute('data-mdc-retry'))void this.refreshMonth();if(button?.hasAttribute('data-mdc-legend'))this.openLegend();if(button?.hasAttribute('data-mdc-back'))this.back();if(button?.hasAttribute('data-mdc-cancel'))this.close();if(button?.hasAttribute('data-mdc-apply')){const chosen=this.selected;this.close();void this.onChoose(chosen)}if(event.target===this.dialog){const b=this.dialog.getBoundingClientRect();if(event.clientX<b.left||event.clientX>b.right||event.clientY<b.top||event.clientY>b.bottom)this.back()}});
+  this.dialog.addEventListener('close',event=>{if(event.target===this.dialog)this.close()});
+  enableDialogLightDismiss(this.dialog,()=>this.back());
+  this.dialog.addEventListener('click',event=>{const button=event.target.closest('button');if(button?.dataset.mdcDate){this.selected=button.dataset.mdcDate;this.render();this.dialog.querySelector(`[data-mdc-date="${this.selected}"]`)?.focus({preventScroll:true})}if(button?.dataset.mdcMonth){const d=new Date(this.month+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+Number(button.dataset.mdcMonth));if(d.getUTCFullYear()>=1&&d.getUTCFullYear()<=9999){this.month=d.toISOString().slice(0,7);this.render();void this.refreshMonth()}}if(button?.hasAttribute('data-mdc-retry'))void this.refreshMonth();if(button?.hasAttribute('data-mdc-legend'))this.openLegend();if(button?.hasAttribute('data-mdc-back'))this.back();if(button?.hasAttribute('data-mdc-cancel'))this.close();if(button?.hasAttribute('data-mdc-apply')){const chosen=this.selected;this.close();void this.onChoose(chosen)}});
   this.dialog.addEventListener('change',event=>{if(event.target.matches('[data-mdc-jump]')&&/^\d{4}-\d{2}$/.test(event.target.value)){this.month=event.target.value;this.render();void this.refreshMonth()}});
   document.body.append(this.dialog);this.render();this.dialog.showModal();
   if(showDiaryMarkers)this.backHandle=pushBackHandler(()=>{if(this.legendDialog){this.closeLegend();return 'keep';}this.close();});
@@ -19,11 +22,13 @@ export class MobileDiaryCalendar {
   const t=this.text,legend=document.createElement('dialog');legend.className='mdc-legend';legend.setAttribute('aria-label',t('legend'));
   legend.innerHTML=`<h2 tabindex="-1" autofocus>${e(t('legend'))}</h2>${visibleDiaryCalendarKinds.map(kind=>`<p>${calendarMarker(kind)}${e(t('kind.'+kind))}</p>`).join('')}${['today','selected','logged','complete'].map(state=>`<p><i class="mdc-state is-${state}" aria-hidden="true"></i>${e(t('state.'+state))}</p>`).join('')}<button data-mdc-back type="button">${e(t('back'))}</button>`;
   legend.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();this.closeLegend()});
-  legend.addEventListener('click',event=>{event.stopPropagation();const rect=legend.getBoundingClientRect();if(event.target.closest('[data-mdc-back]')||event.target===legend&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))this.closeLegend()});
+  legend.addEventListener('close',()=>{if(this.legendDialog===legend)this.closeLegend()});
+  enableDialogLightDismiss(legend,()=>this.closeLegend());
+  legend.addEventListener('click',event=>{event.stopPropagation();if(event.target.closest('[data-mdc-back]'))this.closeLegend()});
   this.legendDialog=legend;this.dialog.append(legend);legend.showModal();
  }
  closeLegend(){
-  if(!this.legendDialog)return;this.legendDialog.close();this.legendDialog.remove();this.legendDialog=null;this.render();
+  const legend=this.legendDialog;if(!legend)return;this.legendDialog=null;if(legend.open)legend.close();legend.remove();this.render();
   this.dialog.querySelector('[data-mdc-legend]')?.focus({preventScroll:true});
  }
  render(){
@@ -55,5 +60,5 @@ export class MobileDiaryCalendar {
   finally{if(!this.closed&&this.fetchAbort===abort){this.loading=false;this.updateMarkers();}}
  }
  back(){if(this.legendDialog){this.closeLegend();return true}this.close();return true}
- close(){if(this.closed)return;this.closed=true;this.fetchAbort?.abort();this.backHandle?.release();this.legendDialog?.close();this.dialog.close();this.dialog.remove();if(this.focus?.isConnected)this.focus.focus({preventScroll:true});this.onClose?.()}
+ close(){if(this.closed)return;this.closed=true;this.fetchAbort?.abort();this.backHandle?.release();const legend=this.legendDialog;this.legendDialog=null;if(legend?.open)legend.close();if(this.dialog.open)this.dialog.close();this.dialog.remove();if(this.focus?.isConnected)this.focus.focus({preventScroll:true});this.onClose?.()}
 }

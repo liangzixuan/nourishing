@@ -47,7 +47,7 @@ export function mountNutrition({page,headerRoot,date,show,close,header,content,o
   catch(error){if(alive()&&serial===id&&!controller.signal.aborted){panel.innerHTML=`<p class="sheet-message" role="status">${e(error.message)}</p><button class="more-results" data-retry>${t('mobileSuggest.retry')}</button>`;panel.querySelector('[data-retry]').onclick=()=>loadReport(panel,onReady);onReady?.(false);}}
   finally{if(panel.isConnected&&serial===id)panel.removeAttribute('aria-busy');}
  }
- function discover(){fastingBack?.release();fastingBack=null;rememberDashboard();finishLoading?.();let resolveReady;const ready=new Promise(resolve=>{resolveReady=resolve;});finishLoading=resolveReady;cancelReport();dashboard?.dispose();dashboard=null;snapshots?.dispose();snapshots=null;charts?.dispose();charts=null;fasting?.dispose();fasting=null;mobileReport?.dispose();mobileReport=null;
+ function discover(){fastingBack?.release();fastingBack=null;rememberDashboard();finishLoading?.();const {promise:ready,resolve:resolveReady}=Promise.withResolvers();finishLoading=resolveReady;cancelReport();dashboard?.dispose();dashboard=null;snapshots?.dispose();snapshots=null;charts?.dispose();charts=null;fasting?.dispose();fasting=null;mobileReport?.dispose();mobileReport=null;
   root.innerHTML=`${headerRoot?'':'<div class="dashboard-header-fallback"></div>'}<div class="report-content"></div>`;
   const title=headerRoot??root.querySelector('.dashboard-header-fallback'),panel=root.querySelector('.report-content');
   const renderHeader=(ready=true)=>{if(alive())discoverHeader({root:title,tab,ready,onTab:select,onNews:news,onSettings:()=>tab==='charts'?charts?.openManage():tab==='report'?mobileReport?.openSettings():dashboard?.openSettings()});};

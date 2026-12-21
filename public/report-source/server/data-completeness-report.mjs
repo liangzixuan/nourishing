@@ -7,7 +7,7 @@ function period(rows,{membership=false}={}){
   if(rows.some(row=>!row||row.percent!==null&&(typeof row.percent!=='number'||!Number.isFinite(row.percent)||row.percent<0||row.percent>100)))invalid();
   const defined=rows.filter(row=>row.percent!==null),fullDays=defined.filter(row=>row.percent===100).length;
   const result={meanPercent:defined.length?defined.reduce((sum,row)=>sum+row.percent,0)/defined.length:null,eligibleDays:rows.length,definedDays:defined.length,unknownDays:rows.length-defined.length,fullDays,incompleteDays:defined.length-fullDays};
-  if(membership){const sets=new Set(rows.map(row=>JSON.stringify([...row.componentIds].sort())));result.membershipVaries=sets.size>1;}
+  if(membership){const sets=new Set(rows.map(row=>JSON.stringify(row.componentIds.toSorted())));result.membershipVaries=sets.size>1;}
   return result;
 }
 

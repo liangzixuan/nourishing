@@ -11,6 +11,7 @@ import {readDeviceCache} from './device-cache.js';
 import {mountFoodEntry} from './food-entry.js';
 import {mealActionText} from './meal-action-messages.js';
 import {convertEnergy} from './dashboard-source/energy-units.mjs';
+import {enableDialogLightDismiss} from './dialog-light-dismiss.js';
 import {diaryFoodIcon} from './diary-view.js';
 
 export function openEntryAdjustment({kind,date,id,show,close,header,content,onSave,onBack,revision:initialRevision}){
@@ -37,13 +38,11 @@ export function openEntryAdjustment({kind,date,id,show,close,header,content,onSa
  function dispose(){disposed=true;serial++;clearTimeout(timer);events.abort();notice?.close();pickerCleanup?.();}
  function confirmMeal(){
   const dialog=notice=document.createElement('dialog');dialog.className='adjustment-confirm';dialog.setAttribute('aria-labelledby','meal-adjustment-title');
-  dialog.innerHTML=`<h2 id="meal-adjustment-title">${e(fc('saveMealNotice'))}</h2><p>${e(fc('mealAdjustmentScope'))}</p><label><input type="checkbox"> ${e(fc('hideMealNotice'))}</label><footer><button type="button" data-cancel>${e(t('fastingHistory.cancel'))}</button><button type="button" data-confirm>OK</button></footer>`;
+  dialog.innerHTML=`<form method="dialog"><h2 id="meal-adjustment-title">${e(fc('saveMealNotice'))}</h2><p>${e(fc('mealAdjustmentScope'))}</p><label><input type="checkbox"> ${e(fc('hideMealNotice'))}</label><footer><button type="submit" value="" data-cancel>${e(t('fastingHistory.cancel'))}</button><button type="submit" value="save" data-confirm>OK</button></footer></form>`;
   const back=event=>{event.preventDefault();event.stopImmediatePropagation();dialog.close();};
   return new Promise(resolve=>{
    dialog.addEventListener('close',()=>{window.removeEventListener('nourishing-back',back,true);const hide=dialog.querySelector('input').checked;dialog.remove();notice=null;resolve(dialog.returnValue==='save'?{hide}:null);},{once:true});
-   dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
-   dialog.querySelector('[data-confirm]').onclick=()=>dialog.close('save');
-   dialog.addEventListener('click',event=>{if(event.target!==dialog)return;const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();});
+   enableDialogLightDismiss(dialog);
    document.body.append(dialog);dialog.showModal();window.addEventListener('nourishing-back',back,true);
   });
  }

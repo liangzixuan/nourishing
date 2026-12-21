@@ -1,3 +1,4 @@
+import {enableDialogLightDismiss,setDialogDismissible} from '../dialog-light-dismiss.js';
 import {escape as e,symbol} from '../recipe-source/ui.js';
 import {formatMessage} from '../report-source/public/message-format.js';
 import {RecipeReview,RecipeReviewSession} from '../recipe-import.js';
@@ -11,14 +12,15 @@ export class MobileRecipeImport {
  }
  open() {
   if(this.root)return;
-  this.origin=document.activeElement;this.root=document.createElement('dialog');this.root.className='mri-dialog';this.root.setAttribute('aria-label',this.m('importRecipe'));
-  this.root.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();this.close();});
-  this.root.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.close();}});
-  this.root.addEventListener('click',event=>{
-   if(event.target.closest('[data-mri-close]'))this.close();
+  this.origin=document.activeElement;const root=document.createElement('dialog');this.root=root;root.className='mri-dialog';root.setAttribute('aria-label',this.m('importRecipe'));
+  root.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();if(!this.busy)this.close();});
+  root.addEventListener('close',()=>{if(this.root===root)this.close();});
+  enableDialogLightDismiss(root,()=>{if(!this.busy)this.close();},{canDismiss:()=>!this.busy});
+  root.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(!this.busy)this.close();}});
+  root.addEventListener('click',event=>{
+   if(event.target.closest('[data-mri-close]')&&!this.busy)this.close();
    const mode=event.target.closest('[data-mri-mode]');if(mode){this.mode=mode.dataset.mriMode;this.render();}
    if(event.target.closest('[data-mri-paste]'))this.paste();
-   if(event.target===this.root){const r=this.root.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)this.close();}
   });
   this.root.addEventListener('input',event=>{if(Object.hasOwn(this.values,event.target.name)){this.values[event.target.name]=event.target.value;this.buttons();}});
   this.root.addEventListener('submit',event=>{event.preventDefault();event.stopPropagation();this.import();});
@@ -29,7 +31,7 @@ export class MobileRecipeImport {
   this.root.innerHTML=`<header class="mri-header"><button type="button" data-mri-close aria-label="${e(formatMessage(this.language,'common.close'))}">${symbol('close')}</button><h2>${e(this.m('importRecipe'))}</h2></header><form class="mri-form"><section><label><strong>${e(this.m(heading))}</strong>${field==='url'?`<input name="url" type="url" required placeholder="${e(this.m('enterUrl'))}" value="${e(this.values.url)}">`:`<textarea name="${field}" rows="8" required>${e(this.values[field])}</textarea>`}</label><button type="button" data-mri-paste>${e(this.m(heading))}</button></section><section class="mri-alternative">${field==='url'?`<h3>${e(this.m('pasteIngredients'))}</h3><button type="button" data-mri-mode="ingredients">${e(this.m('enterIngredients'))}</button><details><summary>${e(this.m('pasteRecipe'))}</summary><button type="button" data-mri-mode="text">${e(this.m('enterRecipe'))}</button></details>`:`<button type="button" data-mri-mode="url">${e(this.m('pasteUrl'))}</button>`}</section><p data-mri-error role="alert" hidden></p><footer><button type="submit" data-mri-submit>${e(this.m('import'))}</button></footer></form>`;
   this.buttons();
  }
- buttons(){const form=this.root?.querySelector('.mri-form');if(form)form.inert=Boolean(this.busy);const button=this.root?.querySelector('[data-mri-submit]');if(button){button.disabled=this.busy||!this.values[this.mode].trim();button.textContent=this.m(this.busy?'importing':'import');}}
+ buttons(){setDialogDismissible(this.root,!this.busy);const form=this.root?.querySelector('.mri-form');if(form)form.inert=Boolean(this.busy);const button=this.root?.querySelector('[data-mri-submit]');if(button){button.disabled=this.busy||!this.values[this.mode].trim();button.textContent=this.m(this.busy?'importing':'import');}}
  async paste(){const generation=this.generation,field=this.mode;try{const value=await navigator.clipboard.readText();if(!this.root||generation!==this.generation||field!==this.mode)return;this.values[field]=value;this.root.querySelector(`[name=${field}]`).value=value;this.buttons();}catch{this.error(this.m('pasteManually'));}}
  error(message){const target=this.root?.querySelector('[data-mri-error]');if(target){target.textContent=message;target.hidden=false;}}
  current(generation){return Boolean(this.root)&&generation===this.generation;}
@@ -55,6 +57,6 @@ export class MobileRecipeImport {
  }
  apply(result){this.close(false);this.onImported(result);}
  back(){if(!this.root)return false;this.close();return true;}
- close(restoreFocus=true){++this.generation;this.pending?.abort();this.preparation?.dispose();this.preparation=null;this.review?.dispose();this.review=null;this.busy=false;this.root?.close();this.root?.remove();this.root=null;if(restoreFocus&&this.origin?.isConnected)this.origin.focus();}
+ close(restoreFocus=true){const root=this.root;this.root=null;++this.generation;this.pending?.abort();this.preparation?.dispose();this.preparation=null;this.review?.dispose();this.review=null;this.busy=false;if(root?.open)root.close();root?.remove();if(restoreFocus&&this.origin?.isConnected)this.origin.focus();}
  dispose(){this.close(false);}
 }

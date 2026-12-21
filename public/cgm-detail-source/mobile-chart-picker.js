@@ -1,3 +1,4 @@
+import {enableDialogLightDismiss} from '../dialog-light-dismiss.js';
 import {escape as e} from '../html.js';
 // Standard chart menus stay inside the chart's fixed header and navigation.
 function positionChartMenu(dialog,anchor) {
@@ -33,12 +34,13 @@ export class MobileChartPicker {
    this.dialog.addEventListener('touchend',event=>{if(backdropTouch){event.preventDefault();this.close();}},{passive:false});
    this.dialog.addEventListener('touchcancel',()=>{backdropTouch=false;});
   }
-  this.dialog.addEventListener('click',event=>{const button=event.target.closest('button');if(button?.hasAttribute('data-mcp-choice')){const value=button.dataset.mcpChoice;this.close();void onChoose(value)}else if(button?.hasAttribute('data-mcp-confirm')){this.close();void onChoose(true)}else if(button?.hasAttribute('data-mcp-cancel'))this.close();else if(event.target===this.dialog){const box=this.dialog.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)this.close()}});
+  this.dialog.addEventListener('close',()=>this.close());enableDialogLightDismiss(this.dialog,()=>this.close());
+  this.dialog.addEventListener('click',event=>{const button=event.target.closest('button');if(button?.hasAttribute('data-mcp-choice')){const value=button.dataset.mcpChoice;this.close();void onChoose(value)}else if(button?.hasAttribute('data-mcp-confirm')){this.close();void onChoose(true)}else if(button?.hasAttribute('data-mcp-cancel'))this.close()});
   document.body.append(this.dialog);this.dialog.showModal();
   if(anchor&&presentation==='chart-control')this.positionObserver=positionChartMenu(this.dialog,anchor);
   else if(anchor&&!confirm){const rect=anchor.getBoundingClientRect(),height=this.dialog.getBoundingClientRect().height;this.dialog.style.top=Math.max(12,Math.min(rect.top,innerHeight-height-80))+'px';this.dialog.style.right='8px';this.dialog.style.left='auto';this.dialog.style.margin='0';}
   const current=presentation==='chart-control'&&this.dialog.querySelector('[aria-current=true]');
   (current||this.dialog.querySelector('input,[aria-current=true],button'))?.focus({preventScroll:true});
  }
- close(){if(this.closed)return;this.closed=true;this.positionObserver?.disconnect();this.dialog.close();this.dialog.remove();if(this.focus?.isConnected)this.focus.focus({preventScroll:true});this.onClose?.()}
+ close(){if(this.closed)return;this.closed=true;this.positionObserver?.disconnect();if(this.dialog.open)this.dialog.close();this.dialog.remove();if(this.focus?.isConnected)this.focus.focus({preventScroll:true});this.onClose?.()}
 }

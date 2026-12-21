@@ -1,6 +1,7 @@
 import {resolveWaterSettings,parseWaterSettings,waterToMilliliters,waterFromMilliliters,isLoggedWater,loggedWaterMilliliters} from './local-diary-projection.js';
 import {WheelColumn} from './fasting-source/mobile-datetime-picker.js';
 import {AnchoredMenu} from './targets-source/anchored-menu.js';
+import {enableDialogLightDismiss,setDialogDismissible} from './dialog-light-dismiss.js';
 import {pushBackHandler} from './back-history.js';
 import {escape as e} from './html.js';
 import {uiLanguage} from './app-language.js';
@@ -11,7 +12,7 @@ export function waterRecordAmount(diary,row){const amount=loggedWaterMilliliters
 const number=(value,digits=2)=>value.toLocaleString(uiLanguage(),{maximumFractionDigits:digits});
 const units=['mL','fl oz','cup'];
 const inputVolume=value=>value.toLocaleString('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:8});
-export function newestWaterEntry(diary){return [...(diary.biometrics??[])].reverse().find(row=>isLoggedWater(row)&&loggedWaterMilliliters(row)!==null);}
+export function newestWaterEntry(diary){return (diary.biometrics??[]).findLast(row=>isLoggedWater(row)&&loggedWaterMilliliters(row)!==null);}
 const hintKey = ownerId => 'nourishing.waterHintDismissed.' + ownerId;
 export function dismissWaterHint(button,ownerId){
  button.closest('.water-hint')?.remove();
@@ -51,15 +52,15 @@ export function waterWidgetMarkup(diary,{expanded=false,ownerId}={}){
  return `<details class="md-water" ${expanded?'open':''}>${heading}${waterFill('water-level')}<div class="water-glasses">${glasses}</div>${more}${hint}${targetBar}</details>`;
 }
 export function openWaterMenu(anchor,onChoose,{completed=false}={}){
- return new AnchoredMenu({anchor,origin:anchor,modal:true,label:m('settings'),className:'water-menu',items:[{id:'water',label:m('addGlass'),icon:'/record-source/biometric-icons/cup-water.svg',disabled:completed},{id:'water-custom',label:m('custom'),icon:'/shell-source/navigation/plus.svg',disabled:completed},{id:'water-settings',label:m('settings'),icon:'/record-source/biometric-icons/cog-outline.svg'}],onChoose});
+ return new AnchoredMenu({anchor,origin:anchor,modal:true,label:m('settings'),className:'water-menu',items:[{id:'water',label:m('addGlass'),maskIcon:true,disabled:completed},{id:'water-custom',label:m('custom'),maskIcon:true,disabled:completed},{id:'water-settings',label:m('settings'),maskIcon:true}],onChoose});
 }
 export function openWaterAmount({policy,onAdd,onAdded}){
  const dialog=document.createElement('dialog');dialog.className='mdtp-dialog water-amount';dialog.setAttribute('aria-label',m('custom'));
  dialog.innerHTML=`<form><header><h2>${e(m('custom'))}</h2><button type="button" data-water-close aria-label="${e(m('close'))}">×</button></header><label class="water-amount-row"><strong>${e(m('amount'))}</strong><input name="amount" type="number" min="0.01" step="any" required value="${inputVolume(waterFromMilliliters(policy.containerMl,policy.unit))}" aria-label="${e(m('amount'))}"><span>${e(policy.unit)}</span></label><p role="status"></p><button class="dc-button dc-pill" type="submit">${e(m('add'))}</button></form>`;
  let busy=false,closed=false,back;const form=dialog.querySelector('form'),origin=document.activeElement;
- const close=()=>{if(closed)return;closed=true;back?.release();dialog.close();dialog.remove();if(origin?.isConnected)origin.focus({preventScroll:true});};
- dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.addEventListener('click',event=>{if(event.target.closest('[data-water-close]'))close();if(event.target===dialog){const box=dialog.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)close();}});
- form.onsubmit=async event=>{event.preventDefault();if(busy)return;busy=true;form.querySelector('[type=submit]').disabled=true;try{const amount=waterToMilliliters(Number(form.elements.amount.value),policy.unit);parseWaterSettings({...policy,containerMl:amount},policy.group?[policy.group]:[]);await onAdd(amount);close();void onAdded?.();}catch(error){if(closed)return;form.querySelector('[role=status]').textContent=error.message||m('failed');busy=false;form.querySelector('[type=submit]').disabled=false;}};
+ const close=()=>{if(closed)return;closed=true;back?.release();if(dialog.open)dialog.close();dialog.remove();if(origin?.isConnected)origin.focus({preventScroll:true});};
+ dialog.addEventListener('cancel',event=>{event.preventDefault();if(!busy)close();});dialog.addEventListener('close',()=>close());enableDialogLightDismiss(dialog,()=>{if(!busy)close();},{canDismiss:()=>!busy});dialog.addEventListener('click',event=>{if(!busy&&event.target.closest('[data-water-close]'))close();});
+ form.onsubmit=async event=>{event.preventDefault();if(busy)return;busy=true;setDialogDismissible(dialog,false);form.querySelector('[type=submit]').disabled=true;try{const amount=waterToMilliliters(Number(form.elements.amount.value),policy.unit);parseWaterSettings({...policy,containerMl:amount},policy.group?[policy.group]:[]);await onAdd(amount);close();void onAdded?.();}catch(error){if(closed)return;form.querySelector('[role=status]').textContent=error.message||m('failed');busy=false;setDialogDismissible(dialog,true);form.querySelector('[type=submit]').disabled=false;}};
  document.body.append(dialog);dialog.showModal();back=pushBackHandler(close);return {close};
 }
 

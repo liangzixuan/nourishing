@@ -8,7 +8,7 @@ export function collectResourceDependencies(state,entries){
   const indices=new Map(collections.map(collection=>[collection,new Map((state[collection]??[]).map(row=>[row.id,row]))]));
   const seen=new Map(collections.map(collection=>[collection,new Set()]));
   const expanded=new Map(collections.map(collection=>[collection,new Set()]));
-  const pending=entries.slice().reverse();
+  const pending=entries.toReversed();
   const visit=(collection,id,skipChildren=false)=>{
     const first=!seen.get(collection).has(id);seen.get(collection).add(id);
     const resource=indices.get(collection).get(id);

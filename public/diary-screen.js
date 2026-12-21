@@ -97,7 +97,7 @@ export function renderDiaryRow({diary,diaryTools,collection,row}){
     ?`<span class="water-row-energy">${(0).toLocaleString(uiLanguage(),{minimumFractionDigits:1})}<small>${e(diary.energyUnit??'kcal')}</small></span>`
     :`<span class="md-biometric-amount">${num(row.value,20)}<small>${e(row.unit)}</small></span>`,
   icon:waterAmount
-   ?'<img class="water-row-icon" src="/record-source/biometric-icons/water.svg" alt="">'
+   ?'<span class="water-row-icon" aria-hidden="true"></span>'
    :heartRate
     ?'<span class="md-heart-rate-icon" aria-hidden="true"></span>'
     :isNote

@@ -1,3 +1,4 @@
+import {enableDialogLightDismiss} from '../dialog-light-dismiss.js';
 import {escape as esc} from '../html.js';
 
 /** Owns a library review layer, without replacing or reconstructing its editor. */
@@ -15,13 +16,10 @@ export class LibraryReviewDialog {
   root.innerHTML=`<div class="dialog-head"><h2>${esc(title)}</h2><button type="button" data-library-review-close aria-label="${esc(closeLabel)}">×</button></div><div class="dialog-body"><div data-library-review-error role="alert" hidden></div><div data-library-review-content><p>${esc(loading)}</p></div></div>`;
   root.addEventListener('cancel',event=>{event.preventDefault();this.close();});
   root.addEventListener('close',()=>this.close());
+  enableDialogLightDismiss(root,()=>this.close());
   root.addEventListener('click',event=>{
    if(event.target.closest('[data-library-review-close],[data-action=close-dialog]')) {
-    event.preventDefault();event.stopPropagation();this.close();return;
-   }
-   if(event.target===root){
-    const rect=root.getBoundingClientRect();
-    if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)this.close();
+    event.preventDefault();event.stopPropagation();this.close();
    }
   });
   document.body.append(root);root.showModal();

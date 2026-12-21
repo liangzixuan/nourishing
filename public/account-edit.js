@@ -1,4 +1,5 @@
 import {accountMessage as m} from './account-cloud-messages.js';
+import {enableDialogLightDismiss,setDialogDismissible} from './dialog-light-dismiss.js';
 import {escape as esc} from './html.js';
 
 const validIdentity=(value,id)=>value?.id===id&&typeof value.name==='string'&&typeof value.email==='string'&&typeof value.emailVerified==='boolean';
@@ -10,7 +11,7 @@ export function createAccountEditor({root,request,onSaved,onQueueName}){
  let dialog=null,disposed=false,cleanup=null;
  function remove(){
   if(!dialog)return;
-  cleanup();dialog.close();dialog.remove();dialog=null;cleanup=null;
+  const d=dialog;dialog=null;cleanup();cleanup=null;if(d.open)d.close();d.remove();
  }
  function open(kind,user,trigger){
   if(disposed||dialog||!['name','email','password'].includes(kind))return;
@@ -26,7 +27,7 @@ export function createAccountEditor({root,request,onSaved,onQueueName}){
   const clearInputs=()=>form.querySelectorAll('input[type=password]').forEach(input=>{input.value='';});
   cleanup=()=>{lifetime.abort();forget();clearInputs();form.reset();};
   const close=()=>{if(saving||verifying)return;remove();trigger?.focus();};
-  const controls=()=>{if(!alive())return;for(const element of form.elements)element.disabled=saving||verifying||uncertain;cancel.disabled=saving;checkButton.disabled=saving;};
+  const controls=()=>{if(!alive())return;setDialogDismissible(current,!saving&&!verifying);for(const element of form.elements)element.disabled=saving||verifying||uncertain;cancel.disabled=saving;checkButton.disabled=saving;};
   function render(){
    current.dataset.stage=gate?'confirm':kind;
    title.textContent=gate?label('enterPassword'):kind==='name'?m('settings.name'):label(kind==='email'?'changeEmail':'changePassword');
@@ -99,7 +100,8 @@ export function createAccountEditor({root,request,onSaved,onQueueName}){
    if(saved)await complete(saved);else if(unknown&&kind!=='password')await check();
   };
   checkButton.onclick=check;cancel.onclick=close;current.oncancel=event=>{event.preventDefault();close();};
-  current.onclick=event=>{if(event.target!==current)return;const rect=current.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)close();};
+  current.addEventListener('close',()=>{if(dialog===current)close();});
+  enableDialogLightDismiss(current,close,{canDismiss:()=>!saving&&!verifying});
   render();root.append(current);current.showModal();title.focus();
  }
  return {open,dispose(){disposed=true;remove();}};

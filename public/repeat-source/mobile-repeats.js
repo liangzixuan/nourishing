@@ -8,7 +8,7 @@ export function mobileRepeatsMarkup({language,rows,name,quantity,icon,query='',s
  const weekday=new Intl.DateTimeFormat(language,{weekday:'short',timeZone:'UTC'});
  const clock=new Intl.DateTimeFormat(language,{hour:'numeric',minute:'2-digit',timeZone:'UTC'});
  const collator=new Intl.Collator(language,{sensitivity:'base',numeric:true});
- const ordered=sort==='alphabetical'?[...rows].sort((a,b)=>collator.compare(name(a),name(b))):[...rows].reverse();
+ const ordered=sort==='alphabetical'?rows.toSorted((a,b)=>collator.compare(name(a),name(b))):rows.toReversed();
  const cards=ordered.map(row=>{
   const days=row.days.map(i=>weekday.format(new Date(Date.UTC(2026,10,1+i)))).join(', ');
   const time=row.time?clock.format(new Date('2000-01-01T'+row.time+':00Z')):'';

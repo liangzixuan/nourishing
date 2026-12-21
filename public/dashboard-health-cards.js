@@ -32,7 +32,7 @@ export function openDashboardHealthCard(kind,health,{show,header,content,onDiary
  const view=health?.[kind];if(!view||!['glucose','cycle'].includes(kind))return false;
  const title=kind==='glucose'?t('glucoseCapture.glucose'):dc('cycleTracking');
  show(`${header(title)}<section class="dashboard-panel dc-health-details"></section>`);const host=content.querySelector('.dc-health-details');let page=0;
- const rows=kind==='glucose'?[...view.readings].sort((a,b)=>b.date.localeCompare(a.date)||String(b.time).localeCompare(String(a.time))):[];
+ const rows=kind==='glucose'?view.readings.toSorted((a,b)=>b.date.localeCompare(a.date)||String(b.time).localeCompare(String(a.time))):[];
  function render(){
   if(kind==='cycle')host.innerHTML=view.sources.length?view.sources.map(source=>cycleFacts(source,{dates:!!onDiary})).join(''):`<p>${dc('noCycle')}</p>`;
   else{

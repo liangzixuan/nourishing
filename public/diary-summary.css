@@ -7,7 +7,7 @@
 .md-summary .md-target{width:100%;}
 .md-highlights[data-md-rows="1"]{--md-rows:1;}.md-highlights[data-md-rows="2"]{--md-rows:2;}.md-highlights[data-md-rows="3"]{--md-rows:3;}.md-highlights[data-md-rows="4"]{--md-rows:4;}
 .md-water+.md-group{margin-top:15px;}
-.md-record-menu .water-row-icon{width:22px;height:22px;filter:invert(62%) sepia(63%) saturate(1200%) hue-rotate(130deg)}
+.md-record-menu .water-row-icon{flex:none;width:22px;height:22px;background:#1ec4cb;mask:url(/record-source/biometric-icons/water.svg) center/contain no-repeat}
 .md-water summary{min-height:56px;column-gap:6px;padding:4px 16px 4px 0}
 .md-water summary .water-heading{flex:1;display:grid;gap:2px}
 .md-water summary strong{font-weight:700}
@@ -150,7 +150,7 @@ body:has(.water-settings) .mm-child-header h1{font-size:calc(21rem / 18)}
 
 .water-goal [role=option][data-distance="1"]{transform:scaleY(.85)}.water-goal [role=option][data-distance="2"]{transform:scaleY(.6)}.water-goal [role=option][data-distance="3"]{transform:scaleY(.25)}
 
-.water-menu button{display:flex;align-items:center;gap:14px;min-height:48px}.water-menu img{width:24px;height:24px;filter:invert(55%) sepia(45%) saturate(600%) hue-rotate(130deg)}
+.water-menu button{display:flex;align-items:center;gap:14px;min-height:48px}.water-menu .anchored-menu-icon{flex:none;width:24px;height:24px;background:#1aa2a8;mask:var(--water-menu-icon) center/contain no-repeat}.water-menu [data-menu-command=water] .anchored-menu-icon{--water-menu-icon:url(/record-source/biometric-icons/cup-water.svg)}.water-menu [data-menu-command=water-custom] .anchored-menu-icon{--water-menu-icon:url(/shell-source/navigation/plus.svg)}.water-menu [data-menu-command=water-settings] .anchored-menu-icon{--water-menu-icon:url(/record-source/biometric-icons/cog-outline.svg)}
 
 .water-menu{background:var(--pale);min-width:220px}.water-group-menu{width:236px;padding:0;font-size:calc(14rem / 18)}
 .water-group-menu button{min-height:48px}

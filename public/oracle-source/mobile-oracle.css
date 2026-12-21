@@ -13,3 +13,4 @@ body.discover-mobile .anchored-menu.mo-select-menu{position:fixed;inset:auto;mar
 @media(max-width:360px){.mo-row>.mo-picker{max-width:65%}.mo-select-menu button{padding:12px}body.discover-mobile .anchored-menu.mo-select-menu{width:min(70vw,270px)}}
 
 @media(hover:hover){body.discover-mobile .anchored-menu.mo-select-menu button:hover:not(:disabled){background:var(--pale)}}
+.mo-category-list>.mo-row:nth-child(n+20){content-visibility:auto;contain-intrinsic-size:auto none auto 58px}

@@ -1,3 +1,5 @@
+import {enableDialogLightDismiss} from '../dialog-light-dismiss.js';
+
 /** Use a modal when the outside tap must only dismiss the menu. */
 export class AnchoredMenu{
   constructor({items,label,heading,modal=false,origin,x,y,anchor=null,bounds=null,placement='anchor',className='',onChoose,onClose}){
@@ -14,6 +16,7 @@ export class AnchoredMenu{
         const name=document.createElement('strong'),description=document.createElement('span');
         name.textContent=item.label;description.textContent=item.description;button.append(name,description);
       }else button.textContent=item.label;
+      if(item.maskIcon){const icon=document.createElement('span');icon.className='anchored-menu-icon';icon.setAttribute('aria-hidden','true');button.prepend(icon);}
       if(item.icon){const image=document.createElement('img');image.src=item.icon;image.alt='';button.prepend(image);}
       if(item.glyph){
         const glyph=document.createElement('span');glyph.className='material-symbols-rounded';
@@ -30,11 +33,8 @@ export class AnchoredMenu{
     });
     if(modal){
       root.addEventListener('cancel',event=>{event.preventDefault();this.close();});
-      root.addEventListener('click',event=>{
-        if(event.target!==root)return;
-        const rect=root.getBoundingClientRect();
-        if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)this.close();
-      });
+      root.addEventListener('close',()=>this.close());
+      enableDialogLightDismiss(root,()=>this.close());
     }else root.addEventListener('toggle',event=>{if(event.newState==='closed')this.close(false);});
     this.resize=()=>this.close(false);
     window.addEventListener('resize',this.resize);
