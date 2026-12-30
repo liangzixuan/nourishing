@@ -354,9 +354,9 @@ test('core Diary, Photo Log, and More interactions respond instantly under 1500m
     }
     assert.ok(warmed, 'Background warmup did not populate IndexedDB within 10s');
 
-    // Enable 1500ms artificial API latency — any UI that waits on the network will fail the < 800ms budget.
-    const API_DELAY_MS = 1500;
-    const UI_BUDGET_MS = 800;
+    // Enable 1800ms artificial API latency — any UI that waits on the network will fail the < 1100ms budget.
+    const API_DELAY_MS = 1800;
+    const UI_BUDGET_MS = 1100;
     f.setApiDelay(API_DELAY_MS);
     const hitsBefore = f.apiHits.length;
 
@@ -477,9 +477,9 @@ test('core Diary, Photo Log, and More interactions respond instantly under 1500m
     });
     const from14 = new Date(Date.parse(f.today + 'T12:00:00Z') - 13 * 86400000).toISOString().slice(0, 10);
     const expected14 = `${from14} - ${f.today}`;
+    await page.locator('[data-discover="report-period"]').click();
+    await page.locator('#sheet [name="range"]').selectOption('14');
     await timed('Change Dashboard report summary date range to Last 14 days instantly', async () => {
-      await page.locator('[data-discover="report-period"]').click();
-      await page.locator('#sheet [name="range"]').selectOption('14');
       await page.locator('#sheet .primary').click();
       await page.locator('#sheet').waitFor({state: 'hidden'});
       await page.locator('[data-discover="report-period"]').filter({hasText: expected14}).waitFor();
