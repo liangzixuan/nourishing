@@ -8,7 +8,7 @@ const ownerTables=['workspace_records','workspace_media','workspace_recoveries',
 const singletonTables=['push_accounts','fasting_dispatch','workspace_heads','profiles','reminder_dispatch'];
 
 /** Bounded, resumable cleanup. Caller has already confirmed the account password before prepare. */
-export function createAccountDeletion({db,storage,users,lifecycle,database='nourishing',now=()=>Date.now(),pageSize=25}){
+export function createAccountDeletion({db,storage,users,lifecycle,database='nourishing',now=()=>Date.now(),pageSize=100,maxEmptyFilePagesPerStep=40}){
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>100)throw Error('Deletion page size must be between 1 and 100.');
  const args=(tableId,rowId)=>({databaseId:database,tableId,rowId}),at=()=>new Date(now()).toISOString();
  const load=id=>db.getRow(args('account_deletions',id));
@@ -87,18 +87,29 @@ export function createAccountDeletion({db,storage,users,lifecycle,database='nour
      const page=await rows('workspace_media',owner);for(const row of page.rows){if(row.ownerId!==owner||typeof row.fileId!=='string')fail('Photo mapping ownership is invalid.',409);counts.files+=await deleteOwned(row.fileId,owner,{required:true});await optional(()=>db.deleteRow(args('workspace_media',row.$id)));counts.rows++;}
      job=await next(page.rows.length?{}:{phase:'files',cursor:''});
     }else if(job.phase==='files'||job.phase==='verifyFiles'){
-     let page;try{page=await filePage(job.cursor);}catch(error){if(error.code===400&&job.cursor)return projection(await next({cursor:''}));throw error;}
      const verify=job.phase==='verifyFiles';
-     if(verify){
-      if(page.files.some(file=>ownedFile(file,owner)))job=await next({phase:'files',cursor:''});
-      else job=await next(page.files.length===pageSize?{cursor:page.files.at(-1).$id}:{phase:'user',cursor:''});
-     }else{
-      // Keep the last file as a cursor anchor until the following page has been read.
-      if(job.cursor)counts.files+=await deleteOwned(job.cursor,owner);
-      const full=page.files.length===pageSize,items=full?page.files.slice(0,-1):page.files;
-      for(const file of items)if(ownedFile(file,owner))counts.files+=await deleteOwned(file.$id,owner);
-      job=await next(full?{cursor:page.files.at(-1).$id}:{phase:'rows:0',cursor:''});
+     let cursor=job.cursor,transition=null;
+     const limitPages=Math.max(1,maxEmptyFilePagesPerStep);
+     for(let pageIndex=0;pageIndex<limitPages;pageIndex++){
+      let page;try{page=await filePage(cursor);}catch(error){if(error.code===400&&cursor)return projection(await next({cursor:''}));throw error;}
+      if(verify){
+       if(page.files.some(file=>ownedFile(file,owner))){transition={phase:'files',cursor:''};break;}
+       if(page.files.length<pageSize){transition={phase:'user',cursor:''};break;}
+       cursor=page.files.at(-1).$id;
+      }else{
+       // Keep the last file as a cursor anchor until the following page has been read.
+       let deletedInPage=0;
+       if(cursor)deletedInPage+=await deleteOwned(cursor,owner);
+       const full=page.files.length===pageSize,items=full?page.files.slice(0,-1):page.files;
+       for(const file of items)if(ownedFile(file,owner))deletedInPage+=await deleteOwned(file.$id,owner);
+       counts.files+=deletedInPage;
+       if(!full){transition={phase:'rows:0',cursor:''};break;}
+       cursor=page.files.at(-1).$id;
+       // Checkpoint immediately whenever owned files were deleted on this page.
+       if(deletedInPage>0){transition={cursor};break;}
+      }
      }
+     job=await next(transition??{cursor});
     }else if(job.phase.startsWith('rows:')||job.phase.startsWith('verifyRows:')){
      const verify=job.phase.startsWith('verify'),index=Number(job.phase.split(':')[1]),tableId=ownerTables[index];
      if(tableId){

@@ -1,12 +1,14 @@
 // Both signed review formats use a fixed 30-minute window. Existing photo
 // tokens encode its end. Barcode tokens also encode its start.
 export const signedReviewLifetimeMs = 30 * 60 * 1000;
+export const maxOfflineReviewAgeMs = 7 * 24 * 60 * 60 * 1000;
 
 export function reviewCanBeSaved(issued, expires, now, savedAt = now) {
   return Number.isSafeInteger(issued) && Number.isSafeInteger(expires)
     && expires === issued + signedReviewLifetimeMs
     && Number.isSafeInteger(now) && Number.isSafeInteger(savedAt)
-    && issued <= savedAt && savedAt < expires && savedAt <= now;
+    && issued <= savedAt && savedAt < expires && savedAt <= now
+    && now - issued <= maxOfflineReviewAgeMs;
 }
 
 // An offline browser can check the window and owner before accepting a Save.

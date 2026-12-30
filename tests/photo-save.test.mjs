@@ -85,14 +85,15 @@ test('a concurrent upload is reused only after checking its owner and content', 
 });
 
 test('reviewed photo delivery checks the owner, image, window and receipt time',()=>{
- const receiptTime=now+3_600_000,expires=now+1_800_000;
- for(const savedAt of [now,expires-1]){
-  const s=fixture();applyPhotoLog(s,payload(),{...context,now:receiptTime,reviewSavedAt:savedAt});
+ const receiptTime=now+3_600_000,expires=now+1_800_000,maxAge=7*24*60*60*1000;
+ for(const [deliveryNow,savedAt] of [[receiptTime,now],[receiptTime,expires-1],[now+maxAge,now]]){
+  const s=fixture();applyPhotoLog(s,payload(),{...context,now:deliveryNow,reviewSavedAt:savedAt});
   assert.equal(s.entries.length,1);
  }
  for(const invalid of [
   {reviewSavedAt:now-1},{reviewSavedAt:expires},{reviewSavedAt:null},{reviewSavedAt:NaN},
-  {now:now+1,reviewSavedAt:now+2},{owner:'other',reviewSavedAt:now},{photo:{id:'b'.repeat(64)},reviewSavedAt:now},
+  {now:now+1,reviewSavedAt:now+2},{now:now+maxAge+1,reviewSavedAt:now},
+  {owner:'other',reviewSavedAt:now},{photo:{id:'b'.repeat(64)},reviewSavedAt:now},
  ]){
   const s=fixture();assert.throws(()=>applyPhotoLog(s,payload(),{...context,now:receiptTime,...invalid}));assert.equal(s.entries.length,0);
  }

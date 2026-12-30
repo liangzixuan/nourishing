@@ -30,7 +30,7 @@ export async function expireOfflineSnapshot(expected){
  return transact(({active,copy,accounts})=>{
   assertTicket(active,copy,expected);
   if(copy?.pending.length)return;
-  const current=copy??{ownerId:active.ownerId,revision:0,pending:[],recordIds:{},locked:false};
+  const current=copy??{ownerId:active.ownerId,revision:0,pending:[],conflictStash:[],recordIds:{},locked:false};
   accounts.put({...current,snapshot:null,revision:current.revision+1});
  });
 }
@@ -57,6 +57,7 @@ export async function saveOfflineSnapshot(snapshot,expected){
   const next={
    ...(copy?.hideMealAdjustmentNotice?{hideMealAdjustmentNotice:true}:{}),
    ...(copy?.fastingContext&&sameGeneration?{fastingContext:copy.fastingContext}:{}),
+   ...(copy?.conflictStash?.length?{conflictStash:structuredClone(copy.conflictStash)}:{}),
    ownerId:active.ownerId,snapshot:structuredClone(snapshot),pending,recordIds:copy?.recordIds??{},locked:false,revision:(copy?.revision??0)+1
   };
   accounts.put(next);
@@ -64,6 +65,7 @@ export async function saveOfflineSnapshot(snapshot,expected){
  });
 }
 export async function changeOfflineCopy(expected,change,{strict=false}={}){return transact(({active,copy,accounts})=>{assertTicket(active,copy,expected,{revision:strict});if(!copy)throw offlineFailure('keepFirst');const next=change(structuredClone(copy));if(!next)return;next.revision=copy.revision+1;accounts.put(next);return {...next,ticket:ticket(active,next)};});}
+export async function clearConflictStash(expected){return changeOfflineCopy(expected,current=>{current.conflictStash=[];return current;});}
 export async function lockOfflineAccount(expected){return transact(({active,copy,accounts,meta,responses})=>{if(expected)assertTicket(active,copy,expected,{unlocked:false});active.epoch=crypto.randomUUID();active.cacheLocked=true;resetResponses(active,meta,responses);meta.put(active,'active');if(copy)accounts.put({...copy,locked:true,revision:copy.revision+1});});}
 export async function clearOfflineAccount({discardPending=false}={}){return transact(({active,copy,accounts,meta,copies,responses})=>{const pendingCount=copies.reduce((sum,row)=>sum+row.pending.length,0);if(pendingCount&&!discardPending)throw Object.assign(offlineFailure('syncBeforeSignout'),{pendingCount});accounts.clear();responses.clear();meta.delete('response-lru');meta.put({ownerId:null,epoch:crypto.randomUUID(),cacheRevision:0,cacheLocked:true},'active');},true,true);}
 export function onOfflineChange(callback){const listener=()=>callback();channel?.addEventListener('message',listener);return ()=>channel?.removeEventListener('message',listener);}

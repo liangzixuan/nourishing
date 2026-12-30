@@ -9,12 +9,14 @@ import {stagePhotoMedia} from '../photo-storage.mjs';
 import {loadCatalogIndex} from '../catalog-index.mjs';
 import {createWorkspaceStore} from '../workspace-store.mjs';
 import {previewDiaryItem, captureCatalogFood} from '../domain/workspace.mjs';
-import {mutatesReminders, hasAllowedKeys, reviewedPhoto, parseNotePhotoInput} from '../appwrite-context.mjs';
+import {readOnly, mutatesReminders, hasAllowedKeys, reviewedPhoto, parseNotePhotoInput} from '../appwrite-context.mjs';
 
 export function buildMediaAndPhotoMethods(ctx) {
-  const {data, readView, readStateEnsured, elevated, catalogReader} = ctx;
+  const {data, readPartialView, readPartialStateEnsured, readStateEnsured, elevated, catalogReader, sweepOwnerMedia} = ctx;
   return {
-    snapshots: secret => readView(secret, snapshotsView),
+    snapshots: readOnly(secret =>
+      readPartialView(secret, {families: ['version', 'settings', 'progressSnapshots']}, snapshotsView),
+    ),
     prepareNotePhoto: async (secret, input) => {
       await data(secret);
       return prepareNotePhoto(input);
@@ -25,13 +27,21 @@ export function buildMediaAndPhotoMethods(ctx) {
       const db = new TablesDB(elevated());
       const storage = new Storage(elevated());
       const photo = supplied.mode === 'replace' ? await reviewedPhoto({id: supplied.id, dataUrl: supplied.dataUrl}) : null;
-      return createWorkspaceStore(db, owner).command(
+      const result = await createWorkspaceStore(db, owner).command(
         {requestId: input.requestId, revision: input.revision, ...action},
         catalogReader(repository),
         photo ? {photo, stageMedia: c => stagePhotoMedia({db, storage, owner, photo, namespace: NOTE_MEDIA_NAMESPACE, ...c})} : {},
       );
+      if (supplied.mode !== 'keep') void sweepOwnerMedia(owner).catch(() => {});
+      return result;
     }),
-    prepareSnapshot: (secret, input) => readView(secret, state => prepareSnapshot(state, input)),
+    prepareSnapshot: readOnly((secret, input) =>
+      readPartialView(
+        secret,
+        {families: ['version', 'profile', 'settings', 'biometrics', 'progressSnapshots']},
+        state => prepareSnapshot(state, input),
+      ),
+    ),
     saveSnapshot: mutatesReminders(async (secret, input) => {
       const allowed = ['requestId', 'revision', 'photo', 'date', 'time', 'title', 'note', 'vitals', 'captureMeasurements'];
       if (!hasAllowedKeys(input, allowed)) throw Object.assign(Error('Invalid snapshot fields.'), {code: 400});
@@ -151,14 +161,17 @@ export function buildMediaAndPhotoMethods(ctx) {
         },
       );
     }),
-    readMedia: async (secret, namespace, id) => {
-      const {repository, storage} = await data(secret);
+    readMedia: readOnly(async (secret, namespace, id) => {
+      const {owner, repository, storage} = await data(secret);
       const collection = namespace === 'progress_photos' ? 'progressSnapshots' : namespace === NOTE_MEDIA_NAMESPACE ? 'notes' : null;
-      if (collection && !((await repository.readState())[collection] ?? []).some(row => row.imageId === id)) {
-        throw Object.assign(Error('Photo not found.'), {code: 404});
+      if (collection) {
+        const partial = await readPartialStateEnsured(owner, repository, {families: ['version', collection]});
+        if (!(partial.state[collection] ?? []).some(row => row.imageId === id)) {
+          throw Object.assign(Error('Photo not found.'), {code: 404});
+        }
       }
       const fileId = await repository.media(namespace, id);
       return storage.getFileView({bucketId: 'private-media', fileId});
-    },
+    }),
   };
 }

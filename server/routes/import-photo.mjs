@@ -7,7 +7,7 @@ export function registerImportAndPhotoRoutes(add) {
     auth: 'prebody',
     noSearch: 'Invalid text log request.',
     maxBytes: 60_100,
-    handler: async ({api, secret, body, json}) => json(200, await api.parseTextLog(secret, body)),
+    handler: async ({api, secret, body, req, json}) => json(200, await api.parseTextLog(secret, body, req?.signal)),
   });
   add('POST', '/api/imports/csv/preview', {
     auth: 'prebody',

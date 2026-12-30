@@ -7,7 +7,7 @@ function exact(value,required,optional=[]){if(!value||typeof value!=='object'||A
 export function textReviewSource(value){
   exact(value,['originalText','provider','notes']);
   if(typeof value.originalText!=='string'||!value.originalText.trim()||value.originalText.length>10000)invalid('Source text must contain 1 to 10,000 characters.');
-  if(!['Manual lines','Codex CLI'].includes(value.provider))invalid('Choose a supported text review provider.');
+  if(!['Manual lines','Codex CLI','Google Gemini'].includes(value.provider))invalid('Choose a supported text review provider.');
   if(typeof value.notes!=='string'||value.notes.length>2000)invalid('Text review notes must be text up to 2,000 characters.');
   return {originalText:value.originalText,provider:value.provider,notes:value.notes};
 }

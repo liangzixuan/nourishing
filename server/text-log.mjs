@@ -1,9 +1,18 @@
 import {parseTextLog,evaluateTextReview} from './domain/text-log.mjs';
+import {parseIngredientLine,convertIngredient} from './domain/recipe-ingredients.mjs';
+import {matchIngredient} from './domain/recipe-matching.mjs';
 import {recipeImportCatalog} from './recipe-import.mjs';
 import {digest} from './data-codec.mjs';
 import {textReviewMetadata} from './domain/text-records.mjs';
-import {reviewedRowEvidence} from './domain/reviewed-foods.mjs';
+import {reviewedRowEvidence,reviewedIngredient,foodReviewContext} from './domain/reviewed-foods.mjs';
 import {act} from './domain/workspace.mjs';
+import {createCloudTextLogAnalyzer} from './cloud-text-log.mjs';
+
+const CONVERSATIONAL_TEXT_PATTERN =
+  /(?:\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}|\b(?:i\s+(?:had|ate|drank)|for\s+(?:breakfast|lunch|dinner|snack)|(?:and|with|plus|et|avec|und|mit|com)\s+(?:a|an|one|two|three|four|five|un|une|deux|ein|eine|zwei|um|uma|dois|\d))\b)/iu;
+
+const MULTI_CLAUSE_LINE_PATTERN =
+  /\d+\s*(?:g|mg|kg|ml|l|oz|lb|cup|cups|tbsp|tsp|slice|slices)\b.*(?:[,;，、；]|\s+(?:and|with|plus|et|avec|und|mit|e|com)\s+).*\S/iu;
 
 export const textLogCommandFields={'text.log':['originalText','date','time','group','rows']};
 const fail=message=>{throw Object.assign(Error(message),{status:400,code:400,publicMessage:message});};
@@ -26,6 +35,72 @@ export function parseTextFoodLog(state,catalog,input){
   const candidate=row.candidates.find(item=>item.ref.id===row.selection?.id&&item.ref.kind===row.selection?.kind),quantity=row.conversion.status==='resolved'?row.conversion.sourceQuantity:null;
   return {id:row.id,lineIndex:Number(row.id),phrase:row.phrase,name:candidate?.name??row.description,foodId:row.selection?.id??null,quantity:quantity?structuredClone(quantity):null,needsReview:!candidate||candidate.status!=='exact',candidates:row.candidates};
  })};
+}
+
+export function shouldExtractNaturalTextLog(originalText,deterministicView){
+ if(typeof originalText!=='string'||!originalText.trim())return false;
+ if(CONVERSATIONAL_TEXT_PATTERN.test(originalText))return true;
+ const lines=originalText.split(/\r\n|\r|\n/u).map(line=>line.trim()).filter(Boolean);
+ if(lines.some(line=>MULTI_CLAUSE_LINE_PATTERN.test(line)))return true;
+ return deterministicView.rows.some(row=>!row.foodId||row.quantity===null);
+}
+
+/**
+ * Natural-language & voice meal log parser with fast deterministic bypass
+ * and automatic fallback when Gemini is unconfigured, rate-limited, or unreachable.
+ */
+export async function parseNaturalTextFoodLog(state,catalog,input,{analyzer=createCloudTextLogAnalyzer(),checkBudget=null,signal}={}){
+ const deterministic=parseTextFoodLog(state,catalog,input);
+ if(!analyzer?.configured||!shouldExtractNaturalTextLog(input.originalText,deterministic)){
+  return deterministic;
+ }
+ if(typeof checkBudget==='function'){
+  try{await checkBudget();}catch{return deterministic;}
+ }
+ const extracted=await analyzer.analyze(input.originalText,{signal});
+ if(!Array.isArray(extracted)||!extracted.length)return deterministic;
+
+ const foodCatalog=recipeImportCatalog(catalog);
+ const context=foodReviewContext(foodCatalog,state.foods);
+ const rows=extracted.map((item,index)=>{
+  const id=`ai:${index}`;
+  const syntheticLine=item.quantity!==null?[item.quantity,item.unit,item.foodQuery].filter(Boolean).join(' '):item.foodQuery;
+  const parsed=parseIngredientLine(syntheticLine,id);
+  const ingredient=reviewedIngredient(item.foodQuery,item.preparation,id);
+  const matched=matchIngredient(ingredient,{
+   foodCatalog,
+   foods:state.foods,
+   limit:5,
+   supportsQuantity:parsed.quantity!==null&&!parsed.issues.length?ref=>{
+    const food=context.get(ref);
+    return Boolean(food)&&convertIngredient(parsed,food,{original:context.original(food)}).status==='resolved';
+   }:undefined,
+  });
+  const selection=matched.selection??null;
+  const candidate=matched.candidates.find(c=>c.ref.id===selection?.id&&c.ref.kind===selection?.kind);
+  const food=selection?context.get(selection):null;
+  const conversion=food&&item.quantity!==null?convertIngredient(parsed,food,{original:context.original(food)}):{status:'needs-review'};
+  let quantity=conversion.status==='resolved'?structuredClone(conversion.sourceQuantity):null;
+  let needsReview=!candidate||candidate.status!=='exact'||conversion.status!=='resolved';
+  if(!quantity&&food&&item.quantity!==null&&['','serving','piece'].includes(item.unit)){
+   quantity={amount:item.quantity};
+   needsReview=true;
+  }
+  return {
+   id,
+   phrase:item.sourcePhrase,
+   name:candidate?.name??item.foodQuery,
+   foodId:selection?.id??null,
+   quantity,
+   needsReview,
+   candidates:matched.candidates,
+  };
+ });
+ return {
+  revision:deterministic.revision,
+  originalText:deterministic.originalText,
+  rows,
+ };
 }
 
 /** Catalog capture and cloud revision/receipt checks happen before this transaction. */

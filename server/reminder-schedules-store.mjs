@@ -67,7 +67,7 @@ export function createReminderScheduleStore({db,ownerId:owner,origin,vapid,now=(
  async function tick(){
   await pruneReminderReceipts({db,owner,now:clock()});
   const initial=await account();if(!initial.row||initial.preferences.paused)return {attempted:0};
-  const workspace=await readReminderWorkspace(db,owner),jobs=[];
+  const workspace=await readReminderWorkspace(db,owner,{now:clock()}),jobs=[];
   for(const schedule of initial.preferences.schedules){const event=eligibleReminderEvent(schedule,workspace.state,initial.preferences,clock());if(event)for(const device of initial.preferences.devices)if(device.origin===origin&&event.due>=Date.parse(device.createdAt))jobs.push({scheduleId:schedule.id,deviceId:device.id,event});}
   const known=new Set();
   for(let offset=0;offset<jobs.length;offset+=100){const ids=jobs.slice(offset,offset+100).map(job=>rowId(owner,job.scheduleId,job.deviceId,job.event.key)),page=await db.listRows({databaseId:'nourishing',tableId:'push_deliveries',queries:[Query.equal('$id',ids),Query.limit(100)],total:false});for(const row of page.rows){if(row.ownerId!==owner)pushFail('Reminder receipt ownership differs.',503);known.add(row.$id);}}
@@ -77,7 +77,7 @@ export function createReminderScheduleStore({db,ownerId:owner,origin,vapid,now=(
    if(monotonic()-started>=35000)break;examined++;
    const receiptArgs=args('push_deliveries',rowId(owner,job.scheduleId,job.deviceId,job.event.key));
    if(await optional(()=>db.getRow(receiptArgs)))continue;
-   const saved=await account(),current=await readReminderWorkspace(db,owner),schedule=saved.preferences.schedules.find(row=>row.id===job.scheduleId),device=saved.preferences.devices.find(row=>row.id===job.deviceId&&row.origin===origin);
+   const saved=await account(),current=await readReminderWorkspace(db,owner,{now:clock()}),schedule=saved.preferences.schedules.find(row=>row.id===job.scheduleId),device=saved.preferences.devices.find(row=>row.id===job.deviceId&&row.origin===origin);
    if(!schedule||!device)continue;
    const event=eligibleReminderEvent(schedule,current.state,saved.preferences,clock());if(!event||event.key!==job.event.key||event.due!==job.event.due||event.due<Date.parse(device.createdAt))continue;
    const subscription=parsePushSubscription(device.subscription),config=parseVapid(vapid,origin),stamp=clock().toISOString(),claim={ownerId:owner,fingerprint:digest({kind:'scheduled',scheduleId:job.scheduleId,deviceId:job.deviceId,event:job.event.key}),outcome:'sending',statusCode:0,createdAt:stamp,completedAt:''};

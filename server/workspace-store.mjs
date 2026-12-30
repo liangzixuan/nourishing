@@ -184,6 +184,21 @@ export function createWorkspaceStore(db, owner) {
     return fasting;
   }
 
+  async function runBoundedWrites(tasks, concurrency = 16) {
+    if (tasks.length <= concurrency) {
+      await Promise.all(tasks.map(task => task()));
+      return;
+    }
+    let nextIndex = 0;
+    const workers = Array.from({length: concurrency}, async () => {
+      while (nextIndex < tasks.length) {
+        const current = nextIndex++;
+        await tasks[current]();
+      }
+    });
+    await Promise.all(workers);
+  }
+
   async function persistPacked(packed, state, before, head, transactionId, context = {}) {
     const old = new Map(before.map(row => [row.$id, row]));
     const writes = [];
@@ -191,7 +206,7 @@ export function createWorkspaceStore(db, owner) {
       const prior = old.get(row.$id);
       old.delete(row.$id);
       if (prior && prior.digest === row.digest && prior.position === row.position && prior.day === row.day) continue;
-      writes.push(
+      writes.push(() =>
         db[prior ? 'updateRow' : 'createRow']({
           ...args('workspace_records', row.$id),
           data: dataOf(row),
@@ -201,16 +216,16 @@ export function createWorkspaceStore(db, owner) {
       );
     }
     for (const id of old.keys()) {
-      writes.push(db.deleteRow({...args('workspace_records', id), transactionId}));
+      writes.push(() => db.deleteRow({...args('workspace_records', id), transactionId}));
     }
-    writes.push(db.updateRow({...args('workspace_heads', owner), data: packed.head, transactionId}));
-    writes.push(stageDispatch(state, head.generation, transactionId, context));
-    await Promise.all(writes);
+    writes.push(() => db.updateRow({...args('workspace_heads', owner), data: packed.head, transactionId}));
+    writes.push(() => stageDispatch(state, head.generation, transactionId, context));
+    await runBoundedWrites(writes);
     return packed.head.digest;
   }
 
   async function persist(state, before, head, transactionId, context = {}) {
-    const packed = packWorkspace(state, owner, head.generation);
+    const packed = packWorkspace(state, owner, head.generation, {previousRows: before});
     return persistPacked(packed, state, before, head, transactionId, context);
   }
 
@@ -243,13 +258,29 @@ export function createWorkspaceStore(db, owner) {
         const capturedFoods = state.foods.slice(priorFoodCount);
         const commandContext = CATALOG_CONTEXT_TYPES.has(input.type) ? {...context, owner, catalogFoods} : context;
         const saved = applyWorkspaceCommand(state, action, {...commandContext, requestId:input.requestId});
+        const reviewRedemptionId =
+          (input.type === 'photo.log' || input.type === 'barcode.log') && typeof input.payload?.reviewToken === 'string'
+            ? rowId('review-token', owner, input.payload.reviewToken)
+            : null;
+        if (reviewRedemptionId && (await optional(db, 'login_limits', reviewRedemptionId))) conflict();
         finishCloudLogging(state, loggingBefore, input.type, calendar);
-        const packed = packWorkspace(state, owner, head.generation);
+        const packed = packWorkspace(state, owner, head.generation, {previousRows: before});
         const result = formatCommandResult(packed.head.digest, saved, capturedFoods);
+        const tokenExpiry = reviewRedemptionId
+          ? new Date((Number.isFinite(context.now) ? Number(context.now) : Date.now()) + 8 * 86400_000).toISOString()
+          : null;
         await Promise.all([
           persistPacked(packed, state, before, head, transactionId, context),
           context.stageMedia ? context.stageMedia({transactionId, generation: head.generation}) : null,
           stageReceipt(receiptId, fingerprint, result, transactionId),
+          reviewRedemptionId
+            ? db.createRow({
+                ...args('login_limits', reviewRedemptionId),
+                data: {attempts: 1, expiresAt: tokenExpiry},
+                permissions: [],
+                transactionId,
+              })
+            : null,
         ]);
         return result;
       },

@@ -2,10 +2,10 @@ import {TablesDB} from 'node-appwrite';
 import {previewLibraryEdit, validateLibraryEdit} from '../library-edit.mjs';
 import {foodCopyView, validateFoodCopySelection} from '../food-copy.mjs';
 import {previewFoodMultiAdd, validateFoodMultiInput} from '../food-multi-add.mjs';
-import {parseTextFoodLog} from '../text-log.mjs';
+import {parseNaturalTextFoodLog} from '../text-log.mjs';
 import {favoriteView} from '../library-extras.mjs';
 import {lookupBarcode, searchBranded, previewBarcode, validateBarcodeLookup, validateBrandedSearch} from '../barcode.mjs';
-import {takeBrandedBudget, takeRecipeImportBudget} from '../provider-budget.mjs';
+import {takeBrandedBudget, takeRecipeImportBudget, takeTextAnalyzeBudget} from '../provider-budget.mjs';
 import {exportLibraryItem, previewSharedImport, previewFoodPrint} from '../library-sharing.mjs';
 import {libraryToolsView} from '../library-tools.mjs';
 import {importRecipeUrl, previewRecipeImport, prepareRecipeImportDraft} from '../recipe-import.mjs';
@@ -22,10 +22,10 @@ import {
 import {createWorkspaceStore} from '../workspace-store.mjs';
 import {validateLibraryPreview, previewLibrary, readActionFoods, captureActionFoods} from '../workspace-commands.mjs';
 import {libraryView, libraryItem} from '../library-view.mjs';
-import {mutatesReminders, mapViewError} from '../appwrite-context.mjs';
+import {readOnly, mutatesReminders, mapViewError} from '../appwrite-context.mjs';
 
 export function buildLibraryAndSearchMethods(ctx) {
-  const {config, data, readView, insights, elevated, catalogReader} = ctx;
+  const {config, data, readView, readPartialView, readStateEnsured, insights, elevated, catalogReader} = ctx;
   async function clientCatalog(secret) {
     const {storage} = await data(secret);
     const head = await new TablesDB(ctx.session(secret)).getRow({
@@ -48,10 +48,10 @@ export function buildLibraryAndSearchMethods(ctx) {
       const usdaApiKey = process.env.USDA_FDC_API_KEY || 'DEMO_KEY';
       return searchBranded(input, {usdaApiKey});
     },
-    barcodePreview: async (secret, input) => {
+    barcodePreview: readOnly(async (secret, input) => {
       const {owner} = await data(secret);
       return readView(secret, state => previewBarcode(state, input, {owner, reviewSecret: process.env.PHOTO_REVIEW_SECRET}));
-    },
+    }),
     barcodeSave: mutatesReminders(async (secret, input, _signal, {reviewSavedAt} = {}) => {
       const {owner, repository} = await data(secret);
       if (input?.type !== 'barcode.log') throw Object.assign(Error('Choose a barcode action.'), {code: 400});
@@ -61,20 +61,19 @@ export function buildLibraryAndSearchMethods(ctx) {
         reviewSecret: process.env.PHOTO_REVIEW_SECRET,
       });
     }),
-    libraryShare: (secret, input) => readView(secret, state => exportLibraryItem(state, input)),
-    librarySharePreview: (secret, input) => readView(secret, state => previewSharedImport(state, input)),
-    libraryFoodPrint: async (secret, input) => {
+    libraryShare: readOnly((secret, input) => readView(secret, state => exportLibraryItem(state, input))),
+    librarySharePreview: readOnly((secret, input) => readView(secret, state => previewSharedImport(state, input))),
+    libraryFoodPrint: readOnly(async (secret, input) => {
       const {owner} = await data(secret);
       return readView(secret, state => ({...previewFoodPrint(state, input), accountId: owner}));
-    },
-    favorites: secret => readView(secret, favoriteView),
-    libraryTools: (secret, input) => readView(secret, state => libraryToolsView(state, input)),
-    library: async secret => {
+    }),
+    favorites: readOnly(secret => readView(secret, favoriteView)),
+    libraryTools: readOnly((secret, input) => readView(secret, state => libraryToolsView(state, input))),
+    library: readOnly(async secret => {
       const {owner, repository} = await data(secret);
-      await createWorkspaceStore(new TablesDB(elevated()), owner).create();
-      return libraryView(await repository.readState());
-    },
-    foodCopy: async (secret, selection) => {
+      return libraryView(await readStateEnsured(owner, repository));
+    }),
+    foodCopy: readOnly(async (secret, selection) => {
       validateFoodCopySelection(selection);
       const {owner, repository} = await data(secret);
       const state = await repository.readState();
@@ -84,8 +83,8 @@ export function buildLibraryAndSearchMethods(ctx) {
       } catch (error) {
         mapViewError(error);
       }
-    },
-    libraryItem: async (secret, kind, id, entryId) => {
+    }),
+    libraryItem: readOnly(async (secret, kind, id, entryId) => {
       const {repository} = await data(secret);
       const state = await repository.readState();
       const entry = entryId ? state.entries.find(row => row.id === entryId) : null;
@@ -97,8 +96,8 @@ export function buildLibraryAndSearchMethods(ctx) {
         ...libraryItem(viewState, kind, resource, entry),
         ...(kind === 'food' ? {copySelection: {kind: state.foods.some(row => row.id === id) ? 'library' : 'catalog', id}} : {}),
       };
-    },
-    previewLibraryEdit: async (secret, input) => {
+    }),
+    previewLibraryEdit: readOnly(async (secret, input) => {
       validateLibraryEdit(input);
       const {owner, repository} = await data(secret);
       const state = await repository.readState();
@@ -108,15 +107,15 @@ export function buildLibraryAndSearchMethods(ctx) {
       } catch (error) {
         mapViewError(error, [400, 401, 404, 409]);
       }
-    },
-    previewLibrary: async (secret, input) => {
+    }),
+    previewLibrary: readOnly(async (secret, input) => {
       const action = validateLibraryPreview(input);
       const {repository} = await data(secret);
       const state = await repository.readState();
       const prepared = captureActionFoods(state, action, await readActionFoods(action, catalogReader(repository)));
       return previewLibrary(state, {...input, draft: prepared.payload});
-    },
-    previewFoodMultiAdd: async (secret, input) => {
+    }),
+    previewFoodMultiAdd: readOnly(async (secret, input) => {
       validateFoodMultiInput(input);
       const {owner, repository} = await data(secret);
       const state = await repository.readState();
@@ -126,23 +125,23 @@ export function buildLibraryAndSearchMethods(ctx) {
       } catch (error) {
         mapViewError(error, [400, 401, 404, 409]);
       }
-    },
-    catalogStatus: async secret => (await data(secret)).repository.catalogStatus(),
-    searchCatalog: async (secret, input) => (await data(secret)).repository.search(input),
-    foodSearch: (secret, input) => insights(secret, input, searchCloudFoods),
-    catalogSearchIndex: async secret => {
+    }),
+    catalogStatus: readOnly(async secret => (await data(secret)).repository.catalogStatus()),
+    searchCatalog: readOnly(async (secret, input) => (await data(secret)).repository.search(input)),
+    foodSearch: readOnly((secret, input) => insights(secret, input, searchCloudFoods)),
+    catalogSearchIndex: readOnly(async secret => {
       const source = await clientCatalog(secret);
       const catalog = await loadCatalogIndex(source);
       return {...catalog.clientSearchIndex(), generation: source.head.generation};
-    },
-    catalogNutritionPack: async (secret, knownTag) => {
+    }),
+    catalogNutritionPack: readOnly(async (secret, knownTag) => {
       const source = await clientCatalog(secret);
       const etag = nutritionPackETag(source.head);
       const bytes = knownTag === etag ? null : await (await loadCatalogIndex(source)).clientNutritionPack();
       return {etag, bytes};
-    },
-    catalogFoodDetails: async (secret, ids) => (await data(secret)).repository.catalogFoodDetails(ids),
-    readCatalogFood: async (secret, id) => (await data(secret)).repository.food(id),
+    }),
+    catalogFoodDetails: readOnly(async (secret, ids) => (await data(secret)).repository.catalogFoodDetails(ids)),
+    readCatalogFood: readOnly(async (secret, id) => (await data(secret)).repository.food(id)),
     importRecipe: async (secret, input) => {
       if (typeof input?.url === 'string' && input.url.trim()) {
         const {owner} = await data(secret);
@@ -150,14 +149,24 @@ export function buildLibraryAndSearchMethods(ctx) {
       }
       return insights(secret, input, importRecipeUrl);
     },
-    recipeImportDraft: (secret, input) => insights(secret, input, prepareRecipeImportDraft),
-    previewRecipeImport: (secret, input) => insights(secret, input, previewRecipeImport),
-    foodInsightOptions: secret => readView(secret, state => foodInsightOptions(state)),
-    foodOracle: (secret, input) => insights(secret, input, foodOracle),
-    foodSuggestions: (secret, input) => insights(secret, input, foodSuggestions),
-    resolveFoodInsightIngredient: (secret, input) => insights(secret, input, resolveFoodInsightIngredient),
-    previewFoodSuggestion: (secret, input) => insights(secret, input, previewFoodSuggestion),
-    previewFoodInsightIngredient: (secret, input) => insights(secret, input, previewFoodInsightIngredient),
-    parseTextLog: (secret, input) => insights(secret, input, parseTextFoodLog),
+    recipeImportDraft: readOnly((secret, input) => insights(secret, input, prepareRecipeImportDraft)),
+    previewRecipeImport: readOnly((secret, input) => insights(secret, input, previewRecipeImport)),
+    foodInsightOptions: readOnly(secret =>
+      readPartialView(secret, {families: ['version', 'profile', 'settings']}, state => foodInsightOptions(state)),
+    ),
+    foodOracle: readOnly((secret, input) => insights(secret, input, foodOracle)),
+    foodSuggestions: readOnly((secret, input) => insights(secret, input, foodSuggestions)),
+    resolveFoodInsightIngredient: readOnly((secret, input) => insights(secret, input, resolveFoodInsightIngredient)),
+    previewFoodSuggestion: readOnly((secret, input) => insights(secret, input, previewFoodSuggestion)),
+    previewFoodInsightIngredient: readOnly((secret, input) => insights(secret, input, previewFoodInsightIngredient)),
+    parseTextLog: async (secret, input, signal) => {
+      const {owner} = await data(secret);
+      return insights(secret, input, (state, catalog, payload) =>
+        parseNaturalTextFoodLog(state, catalog, payload, {
+          signal,
+          checkBudget: () => takeTextAnalyzeBudget(new TablesDB(elevated()), {database: config.database, owner}),
+        }),
+      );
+    },
   };
 }

@@ -56,7 +56,9 @@ test('recipe replacement, exclusions and unresolved rows retain source validatio
 });
 test('production JSON-LD worker reads bundled context and never fetches external contexts',async()=>{
  const {state,catalog}=setup();const json={'@context':'https://schema.org','@type':'Recipe',name:'Rice',recipeYield:'2 servings',recipeIngredient:['100 g white rice'],recipeInstructions:'Cook.'};
- const text='<script type="application/ld+json">'+JSON.stringify(json)+'</script>';const parsed=await importRecipeUrl(state,catalog,{url:'https://example.com/recipe'},{fetchPage:async()=>({text,url:'https://example.com/recipe'})});assert.equal(parsed.draft.name,'Rice');assert.equal(parsed.review.preview.perServing.calories,65);
+ const text='<script type="application/ld+json">'+JSON.stringify(json)+'</script>';
+ const concurrent=await Promise.all(Array.from({length:4},()=>importRecipeUrl(state,catalog,{url:'https://example.com/recipe'},{fetchPage:async()=>({text,url:'https://example.com/recipe'})})));
+ for(const parsed of concurrent){assert.equal(parsed.draft.name,'Rice');assert.equal(parsed.review.preview.perServing.calories,65);}
  json['@context']='http://169.254.169.254/private';await assert.rejects(parseRecipe(JSON.stringify(json),'https://example.com/recipe'),/External JSON-LD contexts/);
 });
 test('recipe HTTP routes authenticate before reading bodies and reject origin/query overrides',async()=>{

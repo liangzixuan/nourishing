@@ -33,7 +33,6 @@ import {projectDiaryDisplay,createNutrientContributions,projectDiaryTable} from 
 import {projectNutrientReferences,parseNutrientReferencePolicy} from './nutrient-references.mjs';
 import {date as calendarDate} from './calendar.mjs';
 import {nutritionScoreDefinitions,nutritionScoreDescription} from './nutrition-score-policy.mjs';
-import Big from 'big.js';
 import {foodData,projectDataCompleteness,projectScoreDataCompleteness} from './data-completeness.mjs';
 
 /**

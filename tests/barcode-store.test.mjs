@@ -17,6 +17,7 @@ test('real command transaction atomically saves food/entry/streak and replays re
  f.lose();const saved=await store.command(input,async()=>null,context);assert.equal(f.state().entries.length,1);assert.equal(saved.entryIds.length,1);assert.equal(f.table('command_receipts').size,1);
  assert.ok(f.state().loggingStreaks.events.length>0);assert.deepEqual(await store.command(input,async()=>{throw Error('No catalog replay');},{...context,now:context.now+99999999}),saved);assert.equal(f.state().entries.length,1);
  await assert.rejects(store.command({...input,requestId:randomUUID()},async()=>null,context),{code:409});
+ await assert.rejects(store.command({...input,requestId:randomUUID(),revision:saved.revision},async()=>null,context),{code:409});
  await assert.rejects(store.command({...input,payload:{...input.payload,amount:2}},async()=>null,context),{code:409});
 });
 test('failed commit and invalid owner never leave a saved food, diary entry or receipt',async()=>{

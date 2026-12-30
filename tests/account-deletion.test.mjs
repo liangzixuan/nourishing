@@ -73,3 +73,17 @@ test('missing file scan anchors restart inventory instead of declaring it empty'
  const f=await setup(),{ticket}=await f.deletion.prepare('owner');for(let i=0;i<101;i++){const id='file'+String(i).padStart(3,'0');f.files.set(id,{$id:id,$permissions:['read("user:owner")']});}await f.deletion.begin(ticket,'owner');
  for(let i=0;i<4;i++)await f.deletion.step(ticket.id);const job=f.table('account_deletions').get(ticket.id);assert.equal(job.phase,'files');assert.ok(job.cursor);f.files.delete(job.cursor);await f.deletion.step(ticket.id);assert.equal(f.table('account_deletions').get(ticket.id).cursor,'');assert.equal((await finish(f,ticket)).status,'deleted');assert.equal(f.files.size,0);
 });
+
+test('file sweep fast-forwards past hundreds of non-owned bucket files in a single step',async()=>{
+ const f=await setup(),{ticket}=await f.deletion.prepare('owner');
+ for(let i=0;i<650;i++){
+  const id='foreign'+String(i).padStart(4,'0');
+  f.files.set(id,{$id:id,$permissions:['read("user:other")']});
+ }
+ await f.deletion.begin(ticket,'owner');
+ // block -> drain -> media -> files (scans all 7 pages of foreign files in 1 step!)
+ for(let i=0;i<4;i++)await f.deletion.step(ticket.id);
+ assert.equal(f.table('account_deletions').get(ticket.id).phase,'rows:0');
+ assert.equal((await finish(f,ticket)).status,'deleted');
+ assert.equal(f.files.size,650);
+});

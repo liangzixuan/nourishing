@@ -15,12 +15,14 @@ test('Charts HTTP service adapts the captured account calendar for source projec
  remote.intercept({method:'GET',path:'/v1/tablesdb/nourishing/tables/profiles/rows/'+owner}).reply(200,{timeZone:'America/Chicago',units:'metric'},json).persist();
  remote.intercept({method:'GET',path:'/v1/tablesdb/nourishing/tables/workspace_heads/rows/'+owner}).reply(200,{$id:owner,...packed.head},json).persist();
  remote.intercept({method:'GET',path:/^\/v1\/tablesdb\/nourishing\/tables\/workspace_records\/rows\?/}).reply(200,{rows:packed.rows,total:packed.rows.length},json).persist();
- const {operations,labels}=installLifecycleHttpMock(remote);
+ const lifecycle=installLifecycleHttpMock(remote);
  try {
   const config={origin:'https://nourishing.example',endpoint:'https://appwrite.fixture.invalid/v1',project:'fixture',database:'nourishing',profileTable:'profiles'},handler=createWebHandler({config,service:createAppwriteService(config,'fixture-key')});
   const response=await handler(new Request(config.origin+'/api/charts?to=2026-11-15',{headers:{Cookie:'__Host-nourishing_session=fixture-session'}}));
   assert.equal(response.status,200,await response.clone().text());const view=await response.json();
   assert.equal(view.calendar.timeZone,'America/Chicago');assert.ok(Number.isFinite(Date.parse(view.calendar.asOf)));assert.equal(view.cards.find(card=>card.kind==='custom').name,'Weight history');
-  assert.equal(response.headers.get('cache-control'),'no-store');for(const endpoint of ['glucose-timeline','cycle']){const response=await handler(new Request(config.origin+'/api/'+endpoint+'?from=2026-11-01&to=2026-11-15',{headers:{Cookie:'__Host-nourishing_session=fixture-session'}}));assert.equal(response.status,200,await response.clone().text());assert.equal((await response.json()).view.calendar.timeZone,'America/Chicago');}assert.deepEqual(labels,['charts','glucoseTimeline','cycleView']);assert.equal(operations.size,0);
+  assert.equal(response.headers.get('cache-control'),'no-store');for(const endpoint of ['glucose-timeline','cycle']){const response=await handler(new Request(config.origin+'/api/'+endpoint+'?from=2026-11-01&to=2026-11-15',{headers:{Cookie:'__Host-nourishing_session=fixture-session'}}));assert.equal(response.status,200,await response.clone().text());assert.equal((await response.json()).view.calendar.timeZone,'America/Chicago');}assert.equal(lifecycle.gateReads,3);assert.deepEqual(lifecycle.labels,[]);assert.equal(lifecycle.operations.size,0);
+  lifecycle.gate.state='deleting';lifecycle.gate.jobId='deletion-job';
+  assert.equal((await handler(new Request(config.origin+'/api/charts?to=2026-11-15',{headers:{Cookie:'__Host-nourishing_session=fixture-session'}}))).status,409);
  }finally{setGlobalDispatcher(previous);await mock.close();}
 });

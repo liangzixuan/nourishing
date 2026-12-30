@@ -21,6 +21,12 @@ export function createAccountLifecycle({db,database='nourishing',now=()=>Date.no
    if(row.ownerId!==owner||row.state!=='active'||row.jobId!==''||!Number.isSafeInteger(row.version))fail();
   }
  }
+ async function check(owner){
+  ownerId(owner);
+  const gate=await optional(()=>db.getRow(args('account_lifecycle',owner)));
+  if(gate?.ownerId!==owner||gate.state!=='active'||gate.jobId!==''||!Number.isSafeInteger(gate.version))fail();
+  return gate;
+ }
  async function enter(owner,label){
   ownerId(owner);
   if(typeof label!=='string'||!label||label.length>80)fail('Operation identity is unavailable.',503);
@@ -126,7 +132,7 @@ export function createAccountLifecycle({db,database='nourishing',now=()=>Date.no
   const row=await optional(()=>db.getRow(args('account_lifecycle',owner)));if(!row)return;if(row.ownerId!==owner||row.state!=='deleting'||row.jobId!==jobId)fail('Deletion ownership differs.',503);
   const waiting=await pending(owner);if(waiting.active||waiting.more)fail();await db.deleteRow(args('account_lifecycle',owner));
  }
- return {initialize,enter,settle,hold,run,claim,pending,remove};
+ return {initialize,check,enter,settle,hold,run,claim,pending,remove};
 }
 
 // Activation updates this exact row before work begins. If activation wins after

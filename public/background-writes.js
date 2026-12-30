@@ -171,7 +171,7 @@ export async function flushBackgroundWrites(){
      // A rejected edit must not block unrelated changes. A 409 has already been
      // retried against the current revision; keep the server version if it still
      // cannot apply. Never treat a timeout or lost acknowledgement as rejection.
-     await discardOfflineChange(copy,id);
+     await discardOfflineChange(copy,id,error);
      const latest=await readWriteCopy();
      if(latest&&!latest.pending.length)await verifiedSnapshot(owner,latest.ticket);
      emit({discarded:true,rejection:error,requestId:id});changed();

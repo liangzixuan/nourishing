@@ -25,6 +25,10 @@ export function createAppwriteService(config, key, userAgent = '') {
         async (secret, ...input) => {
           const execute = async () => {
             const account = await resolveAccount(secret);
+            if (policy.readOnly) {
+              await ctx.checkLifecycle(account.$id);
+              return method(secret, ...input);
+            }
             const result = await lifecycle().run(account.$id, name, operation =>
               withinAccountOperation(operation, () => method(secret, ...input)),
             );
@@ -33,7 +37,7 @@ export function createAppwriteService(config, key, userAgent = '') {
           };
           return requestScope.getStore()
             ? execute()
-            : requestScope.run({accounts: new Map(), profiles: new Map()}, execute);
+            : requestScope.run({accounts: new Map(), profiles: new Map(), lifecycles: new Map()}, execute);
         },
       ];
     }),

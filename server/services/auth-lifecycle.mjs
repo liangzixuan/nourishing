@@ -2,12 +2,12 @@ import {Account, Users, TablesDB, ID} from 'node-appwrite';
 import {editAccount} from '../account-edit.mjs';
 import {createDiaryRangeRemovalStore} from '../diary-range-removal-store.mjs';
 import {confirmAccountPassword} from '../account-password.mjs';
-import {independent, mutatesReminders, mapViewError} from '../appwrite-context.mjs';
+import {independent, readOnly, mutatesReminders, mapViewError} from '../appwrite-context.mjs';
 
 export function buildAuthAndLifecycleMethods(ctx) {
   const {config, requestScope, anonymous, elevated, session, resolveAccount, ensureProfile, profileArgs, profileData, lifecycle, deletion, budget, login} = ctx;
   return {
-    withRequest: independent(fn => requestScope.run({accounts: new Map(), profiles: new Map()}, fn)),
+    withRequest: independent(fn => requestScope.run({accounts: new Map(), profiles: new Map(), lifecycles: new Map()}, fn)),
     authenticate: independent(async secret => {
       await resolveAccount(secret);
     }),
@@ -50,7 +50,7 @@ export function buildAuthAndLifecycleMethods(ctx) {
       await lifecycle().initialize(account.$id);
       return login({email, password});
     }),
-    current: async secret => {
+    current: readOnly(async secret => {
       const account = await resolveAccount(secret);
       return {
         id: account.$id,
@@ -59,7 +59,7 @@ export function buildAuthAndLifecycleMethods(ctx) {
         emailVerified: account.emailVerification,
         profile: await ensureProfile(secret, account),
       };
-    },
+    }),
     updateProfile: async (secret, profileInput) => {
       const account = await resolveAccount(secret);
       await ensureProfile(secret, account);

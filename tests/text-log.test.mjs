@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialState,act} from '../server/domain/workspace.mjs';
-import {parseTextFoodLog,applyTextLog} from '../server/text-log.mjs';
+import {parseTextFoodLog,parseNaturalTextFoodLog,applyTextLog} from '../server/text-log.mjs';
+import {createCloudTextLogAnalyzer} from '../server/cloud-text-log.mjs';
 import {parseTextLog} from '../server/domain/text-log.mjs';
 import {recipeImportCatalog} from '../server/recipe-import.mjs';
 import {applyWorkspaceCommand,captureActionFoods} from '../server/workspace-commands.mjs';
@@ -33,4 +34,75 @@ test('reviewed text save retains literal source, confirmed edits and manual addi
 test('invalid text provenance and quantity reject atomically',()=>{
  const {state,id}=fixture(),base={originalText:'150 g cooked rice\n200 g cooked rice',date:'2026-11-15',time:'12:00',group:'Lunch'},row={foodId:id,quantity:150,unit:'g',lineIndex:0,confirmed:true},before=structuredClone(state);
  for(const rows of [[{...row,confirmed:false}],[{...row,lineIndex:2}],[row,row],[{...row,lineIndex:1},row],[row,{...row,lineIndex:1,unit:'cups'}],[{...row,provider:'AI'}]]){assert.throws(()=>applyTextLog(state,{...base,rows}),error=>error.status===400);assert.deepEqual(state,before);}
+});
+
+test('natural-language parser splits conversational and multilingual sentences via Gemini, bypasses clean lines, and saves atomically',async()=>{
+ const state=initialState();state.foods=[];
+ const eggId=act(state,'food.save',{name:'Egg, whole, cooked, hard-boiled',serving:'100 g',grams:100,portions:[{id:'large',label:'1 large',grams:50}],nutrients:{calories:155,protein:13}}).id;
+ const riceId=act(state,'food.save',{name:'Rice, cooked',serving:'100 g',grams:100,nutrients:{calories:130,carbs:28}}).id;
+ const milkFood={id:'usda:fixture:12',name:'Milk, whole',serving:'100 g',grams:100,portions:[{id:'cup',label:'1 cup',grams:244}],nutrients:{calories:61,protein:3.2},readOnly:true,sample:false,source:{name:'USDA fixture',datasetId:'fixture',fdcId:12}};
+ const publicCatalog={get:id=>id===milkFood.id?milkFood:null,projectInsights:()=>[milkFood]};
+
+ let llmCalls=0,budgetChecks=0;
+ const analyzer=createCloudTextLogAnalyzer({
+  apiKey:'synthetic-gemini-key',
+  clientFactory:async()=>({
+   interactions:{
+    async create(req){
+     llmCalls++;
+     assert.equal(req.store,false);
+     return {
+      status:'completed',
+      output_text:JSON.stringify({
+       items:[
+        {sourcePhrase:'两个水煮蛋',foodQuery:'Egg, whole, cooked, hard-boiled',preparation:'hard-boiled',quantity:2,unit:'large'},
+        {sourcePhrase:'150g米饭',foodQuery:'Rice, cooked',preparation:'cooked',quantity:150,unit:'g'},
+        {sourcePhrase:'一杯牛奶',foodQuery:'Milk, whole',preparation:'',quantity:1,unit:'cup'},
+       ],
+      }),
+     };
+    },
+   },
+  }),
+ });
+
+ // Clean structured lines bypass Gemini completely (0 LLM calls, 0 budget checks).
+ const fast=await parseNaturalTextFoodLog(state,publicCatalog,{originalText:'150 g cooked rice'},{analyzer,checkBudget:async()=>{budgetChecks++;}});
+ assert.equal(llmCalls,0);
+ assert.equal(budgetChecks,0);
+ assert.equal(fast.rows[0].foodId,riceId);
+ assert.equal(fast.rows[0].lineIndex,0);
+
+ // Conversational Chinese sentence invokes quarantined Gemini extractor and resolves catalog/library foods.
+ const sentence='早饭吃了两个水煮蛋、150g米饭和一杯牛奶';
+ const parsed=await parseNaturalTextFoodLog(state,publicCatalog,{originalText:sentence},{analyzer,checkBudget:async()=>{budgetChecks++;}});
+ assert.equal(llmCalls,1);
+ assert.equal(budgetChecks,1);
+ assert.equal(parsed.rows.length,3);
+ assert.equal(parsed.rows[0].foodId,eggId);
+ assert.equal(parsed.rows[0].phrase,'两个水煮蛋');
+ assert.equal(parsed.rows[1].foodId,riceId);
+ assert.deepEqual(parsed.rows[1].quantity,{quantity:150,unit:'g'});
+ assert.equal(parsed.rows[2].foodId,milkFood.id);
+ assert.equal(parsed.rows[2].lineIndex,undefined);
+
+ // Save all 3 extracted items through workspace command `text.log` without failing single-line bounds.
+ const saveRows=parsed.rows.map(row=>({
+  foodId:row.foodId,
+  ...(row.quantity??{amount:1}),
+  ...(row.lineIndex!==undefined?{lineIndex:row.lineIndex}:{}),
+  confirmed:true,
+ }));
+ const action=captureActionFoods(state,{type:'text.log',payload:{originalText:sentence,date:'2026-11-15',time:'08:00',group:'Breakfast',rows:saveRows}},new Map([[milkFood.id,milkFood]]));
+ applyWorkspaceCommand(state,action);
+ assert.equal(state.entries.length,3);
+ assert.equal(state.entries[1].quantity,150);
+
+ // Budget exhaustion or provider outage gracefully falls back to deterministic local parsing.
+ const fallback=await parseNaturalTextFoodLog(state,publicCatalog,{originalText:'100 g cooked rice and unknown snack'},{
+  analyzer,
+  checkBudget:async()=>{throw Object.assign(Error('Rate limited'),{code:429});},
+ });
+ assert.equal(llmCalls,1);
+ assert.equal(fallback.rows.length,1);
 });

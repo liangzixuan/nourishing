@@ -1,6 +1,7 @@
 import {ID,Query} from 'node-appwrite';
 import {isDeepStrictEqual} from 'node:util';
 import {rowId} from './data-codec.mjs';
+import {reclaimRetiredMediaFiles} from './media-gc.mjs';
 
 const table='diary_removal_jobs',databaseId='nourishing',leaseMs=30*60_000;
 const args=(tableId,rowId,database=databaseId)=>({databaseId:database,tableId,rowId});
@@ -58,9 +59,9 @@ export const retireDiaryRemovalJob=(db,job,now,transactionId)=>
  updateOwnedJob(db,job,{state:'retired',generation:job.sourceGeneration,eligibleAt:iso(now)},transactionId);
 
 /** Drain only this feature's retired generations. Explicit recovery snapshots retain their own data. */
-export async function pruneDiaryRemovalJobs({db,database=databaseId,now=Date.now(),limit=5,timeLeft=()=>true}){
+export async function pruneDiaryRemovalJobs({db,storage=null,database=databaseId,now=Date.now(),limit=5,timeLeft=()=>true}){
  if(!id(database)||!Number.isFinite(now)||!Number.isInteger(limit)||limit<1||limit>25)throw Error('Invalid Diary cleanup bounds.');
- const result={examined:0,pruned:0,rowsRemoved:0,skipped:0,failed:0};
+ const result={examined:0,pruned:0,rowsRemoved:0,filesRemoved:0,skipped:0,failed:0};
  if(!timeLeft())return result;
  const jobs=await db.listRows({databaseId:database,tableId:table,queries:[Query.lessThanEqual('eligibleAt',iso(now)),Query.orderAsc('eligibleAt'),Query.limit(limit)],total:false});
  // Give every eligible job one page before using spare worker time on larger generations.
@@ -82,7 +83,8 @@ export async function pruneDiaryRemovalJobs({db,database=databaseId,now=Date.now
     if(!retained){
      for(const tableId of ['workspace_records','workspace_media']){
       const scope=[Query.equal('ownerId',owner),Query.equal('generation',generation)];
-      const page=await db.listRows({databaseId:database,tableId,queries:[...scope,Query.select(['$id','ownerId','generation','sourceId',tableId==='workspace_records'?'family':'namespace']),Query.limit(90)],total:false});
+      const fields=tableId==='workspace_records'?['$id','ownerId','generation','sourceId','family']:['$id','ownerId','generation','sourceId','namespace','fileId'];
+      const page=await db.listRows({databaseId:database,tableId,queries:[...scope,Query.select(fields),Query.limit(90)],total:false});
       if(!page.rows.length)continue;
       for(const row of page.rows){
        const family=tableId==='workspace_records'?row.family:row.namespace;
@@ -90,13 +92,20 @@ export async function pruneDiaryRemovalJobs({db,database=databaseId,now=Date.now
       }
       // Restrict the bulk mutation to exactly the inspected rows.
       await db.deleteRows({databaseId:database,tableId,queries:[...scope,Query.equal('$id',page.rows.map(row=>row.$id)),Query.limit(90)],transactionId});
-      return {count:page.rows.length,done:false};
+      return {
+       count:page.rows.length,
+       done:false,
+       mediaCandidates:tableId==='workspace_media'?page.rows.map(row=>({namespace:row.namespace,sourceId:row.sourceId,fileId:row.fileId})):[],
+      };
      }
     }
     await db.deleteRow({...args(table,job.$id,database),transactionId});
-    return {count:0,done:true};
+    return {count:0,done:true,mediaCandidates:[]};
    });
    result.rowsRemoved+=step.count;
+   if(storage&&step.mediaCandidates.length){
+    result.filesRemoved+=await reclaimRetiredMediaFiles({db,storage,owner:job.ownerId,database,candidates:step.mediaCandidates}).catch(()=>0);
+   }
    if(step.done)result.pruned++;
    else queue.push({...job,state:'retired',eligibleAt:iso(now)});
   }catch(error){

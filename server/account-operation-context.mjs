@@ -2,6 +2,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {Client} from 'node-appwrite';
 const operations=new AsyncLocalStorage();
 export const withinAccountOperation=(operation,work)=>operations.run(operation,work);
+export const hasActiveAccountOperation=()=>Boolean(operations.getStore());
 export async function trackRemoteCall(method,work){
  try{return await work();}catch(error){
   const code=Number(error.code),definitive=Number.isInteger(code)&&code>=400&&code<500&&code!==408;

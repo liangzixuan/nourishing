@@ -8,9 +8,11 @@ import {createFastingDispatcher} from './scheduler-dispatch.mjs';
 import {createCsvImportStore} from './csv-import-store.mjs';
 import {createAccountLifecycle} from './account-lifecycle.mjs';
 import {createAccountDeletion} from './account-deletion.mjs';
-import {AccountOperationClient} from './account-operation-context.mjs';
+import {AccountOperationClient, hasActiveAccountOperation, withinAccountOperation} from './account-operation-context.mjs';
 import {validateNotePhotoAction} from './note-photos.mjs';
 import {createBackupStore} from './backup-store.mjs';
+import {backupReferences} from './backup.mjs';
+import {reclaimActiveWorkspaceMedia} from './media-gc.mjs';
 import {validateStoredPhoto} from './domain/photo-images.mjs';
 import {loadCatalogIndex} from './catalog-index.mjs';
 import {createDataRepository} from './data-repository.mjs';
@@ -24,6 +26,7 @@ export function serviceMethod(fn, policy = {}) {
 }
 
 export const independent = fn => serviceMethod(fn, {independent: true});
+export const readOnly = fn => serviceMethod(fn, {readOnly: true});
 export const mutatesReminders = (fn, extra = {}) => serviceMethod(fn, {reminders: true, ...extra});
 export const getMethodPolicy = fn => fn?.[METHOD_POLICY] ?? {};
 
@@ -164,13 +167,40 @@ export function createAppwriteContext(config, key, userAgent = '') {
     }
   };
 
+  async function runBootstrap(owner, label, work) {
+    if (hasActiveAccountOperation()) return work();
+    return lifecycle().run(owner, label, operation => withinAccountOperation(operation, work));
+  }
+
+  async function checkLifecycle(owner) {
+    const store = requestScope.getStore();
+    if (store?.lifecycles?.has(owner)) return store.lifecycles.get(owner);
+    const gate = await lifecycle().check(owner);
+    store?.lifecycles?.set(owner, gate);
+    return gate;
+  }
+
   async function readStateEnsured(owner, repository) {
     try {
       return await repository.readState();
     } catch (error) {
       if (error?.code !== 404) throw error;
-      await createWorkspaceStore(new TablesDB(elevated()), owner).create();
+      await runBootstrap(owner, 'workspace.bootstrap', () =>
+        createWorkspaceStore(new TablesDB(elevated()), owner).create(),
+      );
       return repository.readState();
+    }
+  }
+
+  async function readPartialStateEnsured(owner, repository, spec) {
+    try {
+      return await repository.readPartialState(spec);
+    } catch (error) {
+      if (error?.code !== 404) throw error;
+      await runBootstrap(owner, 'workspace.bootstrap', () =>
+        createWorkspaceStore(new TablesDB(elevated()), owner).create(),
+      );
+      return repository.readPartialState(spec);
     }
   }
 
@@ -179,6 +209,19 @@ export function createAppwriteContext(config, key, userAgent = '') {
     const state = await readStateEnsured(owner, repository);
     try {
       return await project(state);
+    } catch (error) {
+      mapViewError(error);
+    }
+  }
+
+  async function readPartialView(secret, spec, project) {
+    const {owner, repository} = await data(secret);
+    const partial = await readPartialStateEnsured(owner, repository, spec);
+    try {
+      const value = await project(partial.state, partial.revision);
+      return isPlainObject(value) && Object.hasOwn(value, 'revision')
+        ? {...value, revision: partial.revision}
+        : value;
     } catch (error) {
       mapViewError(error);
     }
@@ -196,11 +239,13 @@ export function createAppwriteContext(config, key, userAgent = '') {
     } catch (error) {
       if (error.code !== 404) throw error;
       try {
-        await new TablesDB(elevated()).createRow({
-          ...args,
-          data: {timeZone: 'UTC', units: 'metric'},
-          permissions: [Permission.read(Role.user(account.$id))],
-        });
+        await runBootstrap(account.$id, 'profile.bootstrap', () =>
+          new TablesDB(elevated()).createRow({
+            ...args,
+            data: {timeZone: 'UTC', units: 'metric'},
+            permissions: [Permission.read(Role.user(account.$id))],
+          }),
+        );
       } catch (createError) {
         if (createError.code !== 409) throw createError;
       }
@@ -243,9 +288,9 @@ export function createAppwriteContext(config, key, userAgent = '') {
     const {owner} = await data(secret);
     return createWebPushStore({db: new TablesDB(elevated()), ownerId: owner, origin: config.origin, vapid: vapidConfig()});
   };
-  const reminderStore = async secret => {
+  const reminderStore = async (secret, {ensureWorkspace = true} = {}) => {
     const {owner} = await data(secret);
-    await createWorkspaceStore(new TablesDB(elevated()), owner).create();
+    if (ensureWorkspace) await createWorkspaceStore(new TablesDB(elevated()), owner).create();
     return createReminderScheduleStore({db: new TablesDB(elevated()), ownerId: owner, origin: config.origin, vapid: vapidConfig()});
   };
   const backups = async secret => {
@@ -253,6 +298,26 @@ export function createAppwriteContext(config, key, userAgent = '') {
     const server = elevated();
     return createBackupStore({db: new TablesDB(server), storage: new Storage(server), ownerId: owner});
   };
+
+  async function sweepOwnerMedia(owner) {
+    const server = elevated();
+    const db = new TablesDB(server);
+    const storage = new Storage(server);
+    const repository = createDataRepository(db, owner);
+    return reclaimActiveWorkspaceMedia({
+      db,
+      storage,
+      owner,
+      database: config.database,
+      loadState: async () => {
+        const state = await repository.readState();
+        return {
+          state,
+          activeReferences: new Set(backupReferences(state).map(ref => `${ref.namespace}:${ref.id}`)),
+        };
+      },
+    });
+  }
 
   const lifecycle = () => createAccountLifecycle({db: new TablesDB(elevated()), database: config.database});
   const deletion = () =>
@@ -275,7 +340,9 @@ export function createAppwriteContext(config, key, userAgent = '') {
     data,
     catalogReader,
     readStateEnsured,
+    readPartialStateEnsured,
     readView,
+    readPartialView,
     ensureProfile,
     calendarContext,
     profileArgs,
@@ -288,6 +355,9 @@ export function createAppwriteContext(config, key, userAgent = '') {
     reminderStore,
     backups,
     lifecycle,
+    checkLifecycle,
+    runBootstrap,
+    sweepOwnerMedia,
     deletion,
   };
 }

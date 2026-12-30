@@ -56,13 +56,14 @@ export async function takeProviderBudget(
 export async function takeBrandedBudget(db, {database, owner, operation, now = Date.now()}) {
   if (!owner || !['product', 'search'].includes(operation)) throw Error('Provider budget identity required.');
   const limit = operation === 'search' ? 10 : 15;
+  const globalLimit = operation === 'search' ? 60 : 90;
   return takeProviderBudget(db, {
     database,
     owner,
     provider: 'open-food-facts',
     operation,
     ownerLimit: limit,
-    globalLimit: limit,
+    globalLimit,
     windowMs: 60_000,
     message: 'Too many food lookups. Try again in a minute.',
     now,
@@ -107,6 +108,20 @@ export async function takeCoachPromptBudget(db, {database, owner, now = Date.now
     globalLimit: 120,
     windowMs: 10 * 60_000,
     message: 'Too many Coach requests. Try again in a few minutes.',
+    now,
+  });
+}
+
+export async function takeTextAnalyzeBudget(db, {database, owner, now = Date.now()}) {
+  return takeProviderBudget(db, {
+    database,
+    owner,
+    provider: 'gemini-text-log',
+    operation: 'parse',
+    ownerLimit: 25,
+    globalLimit: 120,
+    windowMs: 10 * 60_000,
+    message: 'Too many text analyses. Try again in a few minutes.',
     now,
   });
 }

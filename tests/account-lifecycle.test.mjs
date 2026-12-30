@@ -201,3 +201,15 @@ test('an unclassified conflict with failed rollback is not retried',async()=>{
  f.db.updateTransaction=async input=>{if(input.commit){commits++;throw {code:409,type:'unknown_conflict'};}throw {code:503};};
  await assert.rejects(life.claim('owner','delete'),{code:409,type:'unknown_conflict'});assert.equal(commits,1);assert.equal((await life.pending('owner')).active,0);
 });
+
+test('read-only lifecycle check verifies active gate without writing account_operations',async()=>{
+ const f=accountFixture(),life=createAccountLifecycle({db:f.db});
+ await assert.rejects(life.check('owner'),{code:409});
+ await life.initialize('owner');
+ const gate=await life.check('owner');
+ assert.equal(gate.state,'active');
+ assert.equal(f.table('account_operations').size,0);
+ await life.claim('owner','job');
+ await assert.rejects(life.check('owner'),{code:409});
+ assert.equal(f.table('account_operations').size,0);
+});

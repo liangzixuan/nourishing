@@ -23,6 +23,6 @@ export default async function accountCleanupEntry({req,res,log=()=>{},error=()=>
   if(!endpoint||!project||typeof key!=='string'||!key)throw Error('Cleanup credentials unavailable.');
   const client=new AccountOperationClient().setEndpoint(endpoint).setProject(project).setKey(key),db=new TablesDB(client),storage=new Storage(client),users=new Users(client),database=process.env.APPWRITE_DATABASE_ID||'nourishing';
   const lifecycle=createAccountLifecycle({db,database}),deletion=createAccountDeletion({db,storage,users,lifecycle,database});
-  const result=await runAccountCleanup({db,deletion,lifecycle,database,enabled:true,...selection});log(JSON.stringify(result));return res.json({ok:result.failed===0,...result},result.failed?500:200);
+  const result=await runAccountCleanup({db,storage,deletion,lifecycle,database,enabled:true,...selection});log(JSON.stringify(result));return res.json({ok:result.failed===0,...result},result.failed?500:200);
  }catch(caught){error('Account cleanup could not complete.');await captureServerError(caught,{service:'nourishing-account-cleanup',status:500});return res.json({ok:false,error:'Account cleanup could not complete.'},500);}
 }

@@ -12,6 +12,7 @@ import {applyFontPreferences} from './font-presentation.js';
 import {createAccountEditor} from './account-edit.js';
 import {applyTheme} from './appearance.js';
 import {rememberOfflineAccount,lockCurrentOffline,leaveOfflineAccount} from './offline-session.js';
+import {readWriteCopy,clearConflictStash} from './offline-store.js';
 import {disconnectCurrentPush} from './reminders.js';
 import {installButton,refreshInstallButton} from './pwa.js';
 import {createAccountDeletion} from './account-deletion.js';
@@ -87,7 +88,23 @@ async function profile(knownUser=null){
   }
   if(section==='delete-account'){deletion.open({inline:true});return;}
   if(section==='account-data'){
-   root.innerHTML=`<section class="mm-group account-data-menu">${moreRow('bulk-delete',m('accountCloud.bulk.title'))}${moreRow('delete-account',m('accountCloud.bulk.account'))}</section><p class="account-data-note">${m('accountCloud.bulk.accountNote')}</p>`;
+   const copy=await readWriteCopy().catch(()=>null);
+   if(!alive()||serial!==profileSerial)return;
+   const stash=!copy?.locked&&copy?.ownerId===user.id&&Array.isArray(copy?.conflictStash)?copy.conflictStash:[];
+   const conflictMarkup=stash.length?`<section class="mm-group account-conflict-menu"><button type="button" class="mm-row" data-export-conflicts><span>${escape(m('accountCloud.conflictStash.export',{count:stash.length}))}</span></button><button type="button" class="mm-row" data-clear-conflicts><span>${escape(m('accountCloud.conflictStash.clear'))}</span></button></section><p class="account-data-note">${escape(m('accountCloud.conflictStash.note'))}</p>`:'';
+   root.innerHTML=`<section class="mm-group account-data-menu">${moreRow('bulk-delete',m('accountCloud.bulk.title'))}${moreRow('delete-account',m('accountCloud.bulk.account'))}</section><p class="account-data-note">${m('accountCloud.bulk.accountNote')}</p>${conflictMarkup}`;
+   const exportBtn=root.querySelector('[data-export-conflicts]');
+   if(exportBtn)exportBtn.onclick=()=>{
+    const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),count:stash.length,skippedChanges:stash},null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download=`nourishing-skipped-offline-changes-${new Date().toISOString().slice(0,10)}.json`;
+    link.click();setTimeout(()=>URL.revokeObjectURL(url),0);
+   };
+   const clearBtn=root.querySelector('[data-clear-conflicts]');
+   if(clearBtn)clearBtn.onclick=async()=>{
+    await clearConflictStash(copy.ticket).catch(()=>{});
+    if(alive()&&serial===profileSerial)await profile(user);
+   };
    return;
   }
   if(section==='bulk-delete'){

@@ -1,27 +1,82 @@
 import {diaryCycleDays} from './health-controls.mjs';
 import {projectLocalDiary} from './local-diary-projection.mjs';
 import {Query} from 'node-appwrite';
-import {rowId,unpackWorkspace,searchTerms,digest} from './data-codec.mjs';
+import {rowId,unpackWorkspace,unpackPartialWorkspace,searchTerms,digest} from './data-codec.mjs';
 import {workspaceRows} from './workspace-generations.mjs';
+import {initialState} from './domain/workspace.mjs';
 const databaseId='nourishing';
+const ISO_DAY=/^\d{4}-\d{2}-\d{2}$/;
+export const DIARY_BASE_FAMILIES=Object.freeze([
+ 'version','profile','settings','foods','recipes','meals','repeats',
+ 'fasts','fastingPlan','loggingStreaks','cycleRecords','biometrics',
+]);
 const notFound=()=>{throw Object.assign(Error('No migrated data is available.'),{code:404,publicMessage:'No migrated data is available.'});};
+
+async function querySlice(db,ownerId,generation,filters){
+ const rows=[];let after=null;
+ do{
+  const page=await db.listRows({
+   databaseId,
+   tableId:'workspace_records',
+   queries:[
+    Query.equal('ownerId',ownerId),
+    Query.equal('generation',generation),
+    ...filters,
+    Query.orderAsc('$id'),
+    Query.limit(100),
+    ...(after?[Query.cursorAfter(after)]:[]),
+   ],
+   total:false,
+  });
+  rows.push(...page.rows);
+  after=page.rows.length===100?page.rows.at(-1).$id:null;
+ }while(after);
+ return rows;
+}
+
 export function createDataRepository(db,ownerId){
  const get=(tableId,id)=>db.getRow({databaseId,tableId,rowId:id});
  async function head(){try{const value=await get('workspace_heads',ownerId);if(value.ownerId!==ownerId)notFound();return value;}catch(error){if(error.code===404)notFound();throw error;}}
  async function readState(){
    for(let attempt=0;attempt<3;attempt++){
     const current=await head(),rows=await workspaceRows(db,ownerId,current.generation),latest=await head();
-    if(current.digest!==latest.digest)continue;return unpackWorkspace(current,rows);
+    if(current.digest!==latest.digest||current.generation!==latest.generation)continue;
+    return unpackWorkspace(current,rows);
+   }
+   throw Object.assign(Error('The diary is being updated. Try again.'),{code:409,publicMessage:'The diary is being updated. Try again.'});
+ }
+ async function readPartialState({families=[],dated=null}={}){
+   const hasDated=Boolean(dated?.families?.length&&dated?.days?.length);
+   for(let attempt=0;attempt<3;attempt++){
+    const current=await head();
+    const tasks=[];
+    if(families.length)tasks.push(querySlice(db,ownerId,current.generation,[Query.equal('family',families)]));
+    if(hasDated)tasks.push(querySlice(db,ownerId,current.generation,[Query.equal('family',dated.families),Query.equal('day',dated.days)]));
+    const batches=await Promise.all(tasks);
+    const latest=await head();
+    if(current.digest!==latest.digest||current.generation!==latest.generation)continue;
+    const merged=[],seenIds=new Set();
+    for(const batch of batches)for(const row of batch)if(!seenIds.has(row.$id)){seenIds.add(row.$id);merged.push(row);}
+    return {
+     state:unpackPartialWorkspace(current,merged,{baseState:initialState(),families,dated}),
+     revision:current.digest,
+     generation:current.generation,
+    };
    }
    throw Object.assign(Error('The diary is being updated. Try again.'),{code:409,publicMessage:'The diary is being updated. Try again.'});
  }
  let activeCatalogHead=null;
  async function catalogHead(){if(!activeCatalogHead){activeCatalogHead=get('catalog_heads','active').catch(error=>{activeCatalogHead=null;if(error.code===404)throw Object.assign(Error('Food catalog is being prepared.'),{code:503,publicMessage:'Food catalog is being prepared.'});throw error;});}return activeCatalogHead;}
- const diaryFromState=(state,date,clock)=>projectLocalDiary(state,date,{date,cycleDays:diaryCycleDays(state,date,clock),revision:digest(state)},clock);
+ const diaryFromState=(state,date,clock,revision=digest(state))=>projectLocalDiary(state,date,{date,cycleDays:diaryCycleDays(state,date,clock),revision},clock);
  return {
    readState,
+   readPartialState,
    diaryFromState,
-   async diary(date,clock){return diaryFromState(await readState(),date,clock);},
+   async diary(date,clock){
+     if(!ISO_DAY.test(date??''))return diaryFromState(await readState(),date,clock);
+     const partial=await readPartialState({families:[...DIARY_BASE_FAMILIES],dated:{families:['entries','notes'],days:[date]}});
+     return diaryFromState(partial.state,date,clock,partial.revision);
+   },
    async catalogStatus(){const h=await catalogHead(),metadata=JSON.parse(h.metadata);return {available:true,count:h.count,datasets:metadata.datasets};},
    async search({query='',offset=0,limit=25}){
      const h=await catalogHead(),terms=searchTerms(query);if(query.trim()&&!terms.length)return {items:[],total:0,offset,nextOffset:null};

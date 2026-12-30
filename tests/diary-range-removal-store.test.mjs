@@ -10,6 +10,8 @@ import {diaryStoreFixture} from './fixtures/diary-store.mjs';
 import {createDiaryRangeRemovalStore} from '../server/diary-range-removal-store.mjs';
 import {pruneDiaryRemovalJobs} from '../server/diary-range-removal-jobs.mjs';
 import {runAccountCleanup} from '../server/account-cleanup-worker.mjs';
+import {reclaimActiveWorkspaceMedia} from '../server/media-gc.mjs';
+import {backupReferences} from '../server/backup.mjs';
 
 const owner='range-test';
 const selected={start:'2026-11-03',end:'2026-11-04',timeZone:'America/Chicago',types:['notes']};
@@ -157,4 +159,54 @@ test('both scheduled dispatches use the new active generation after removal',asy
   assert.equal(record.ownerId,owner);
   assert.equal(record.generation,head.generation);
  }
+});
+
+test('retired and active media reclamation deletes only unreferenced owner blobs and preserves recovery snapshots',async()=>{
+ const f=fixture(),files=new Map();
+ for(const sourceId of [f.keepPhoto,f.discardPhoto]){
+  const fileId=rowId(owner,'note_photos',sourceId);
+  files.set(fileId,{$id:fileId,$permissions:acl});
+ }
+ const foreignFileId=rowId('foreign','note_photos',f.discardPhoto);
+ files.set(foreignFileId,{$id:foreignFileId,$permissions:[Permission.read(Role.user('foreign'))]});
+ const storage={
+  async getFile({fileId}){if(!files.has(fileId))throw {code:404};return files.get(fileId);},
+  async deleteFile({fileId}){files.delete(fileId);return {};},
+ };
+ await f.store.remove(await reviewed(f));
+ for(let i=0;i<20&&f.table('diary_removal_jobs').size;i++){
+  await pruneDiaryRemovalJobs({db:f.db,storage,now:stamp});
+ }
+ assert.equal(files.has(rowId(owner,'note_photos',f.discardPhoto)),false);
+ assert.equal(files.has(rowId(owner,'note_photos',f.keepPhoto)),true);
+ assert.equal(files.has(foreignFileId),true);
+
+ // Retained recovery snapshot protects the remaining photo even if active state removes it.
+ const activeGen=f.table('workspace_heads').get(owner).generation;
+ const recId=rowId(owner,'retained-gen');
+ f.table('workspace_recoveries').set(recId,{$id:recId,$permissions:acl,ownerId:owner,generation:'retained-gen'});
+ const recMediaId=rowId(owner,'retained-gen','note_photos',f.keepPhoto);
+ f.table('workspace_media').set(recMediaId,{$id:recMediaId,$permissions:acl,ownerId:owner,generation:'retained-gen',namespace:'note_photos',sourceId:f.keepPhoto,fileId:rowId(owner,'note_photos',f.keepPhoto)});
+
+ const sweptProtected=await reclaimActiveWorkspaceMedia({
+  db:f.db,storage,owner,
+  loadState:async()=>({state:initialState(),activeReferences:new Set()}),
+ });
+ assert.equal(sweptProtected.rowsRemoved,1);
+ assert.equal(sweptProtected.filesRemoved,0);
+ assert.equal(files.has(rowId(owner,'note_photos',f.keepPhoto)),true);
+ assert.equal(f.table('workspace_media').has(rowId(owner,activeGen,'note_photos',f.keepPhoto)),false);
+
+ // Once the recovery generation is gone, the blob is reclaimed too.
+ f.table('workspace_recoveries').clear();
+ f.table('workspace_media').clear();
+ const activeMediaId=rowId(owner,activeGen,'note_photos',f.keepPhoto);
+ f.table('workspace_media').set(activeMediaId,{$id:activeMediaId,$permissions:acl,ownerId:owner,generation:activeGen,namespace:'note_photos',sourceId:f.keepPhoto,fileId:rowId(owner,'note_photos',f.keepPhoto)});
+ const sweptFinal=await reclaimActiveWorkspaceMedia({
+  db:f.db,storage,owner,
+  loadState:async()=>({state:initialState(),activeReferences:new Set(backupReferences(initialState()).map(r=>`${r.namespace}:${r.id}`))}),
+ });
+ assert.equal(sweptFinal.rowsRemoved,1);
+ assert.equal(sweptFinal.filesRemoved,1);
+ assert.equal(files.has(rowId(owner,'note_photos',f.keepPhoto)),false);
 });
