@@ -125,19 +125,36 @@ export async function reclaimActiveWorkspaceMedia({db, storage, owner, database 
   );
   if (!unreferenced.length) return {rowsRemoved: 0, filesRemoved: 0};
 
-  const latest = await optional(() => db.getRow({databaseId: database, tableId: 'workspace_heads', rowId: owner}));
-  if (!latest || latest.generation !== head.generation || latest.digest !== head.digest) {
-    return {rowsRemoved: 0, filesRemoved: 0};
-  }
-
-  let rowsRemoved = 0;
   const candidates = [];
   for (const row of unreferenced) {
     if (row.$id !== rowId(owner, head.generation, row.namespace, row.sourceId)) continue;
-    await optional(() => db.deleteRow({databaseId: database, tableId: 'workspace_media', rowId: row.$id}));
-    rowsRemoved++;
-    candidates.push({namespace: row.namespace, sourceId: row.sourceId, fileId: row.fileId});
+    candidates.push({id: row.$id, namespace: row.namespace, sourceId: row.sourceId, fileId: row.fileId});
   }
+  if (!candidates.length) return {rowsRemoved: 0, filesRemoved: 0};
+
+  const tx = await db.createTransaction({ttl: 60});
+  try {
+    await db.updateRow({
+      databaseId: database,
+      tableId: 'workspace_heads',
+      rowId: owner,
+      data: {digest: head.digest},
+      transactionId: tx.$id,
+    });
+    const guard = await optional(() => db.getRow({databaseId: database, tableId: 'workspace_heads', rowId: owner}));
+    if (!guard || guard.ownerId !== owner || guard.generation !== head.generation || guard.digest !== head.digest) {
+      await db.updateTransaction({transactionId: tx.$id, rollback: true}).catch(() => {});
+      return {rowsRemoved: 0, filesRemoved: 0};
+    }
+    for (const item of candidates) {
+      await db.deleteRow({databaseId: database, tableId: 'workspace_media', rowId: item.id, transactionId: tx.$id});
+    }
+    await db.updateTransaction({transactionId: tx.$id, commit: true});
+  } catch {
+    await db.updateTransaction({transactionId: tx.$id, rollback: true}).catch(() => {});
+    return {rowsRemoved: 0, filesRemoved: 0};
+  }
+
   const filesRemoved = await reclaimRetiredMediaFiles({db, storage, owner, database, candidates});
-  return {rowsRemoved, filesRemoved};
+  return {rowsRemoved: candidates.length, filesRemoved};
 }

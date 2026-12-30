@@ -56,14 +56,13 @@ export async function takeProviderBudget(
 export async function takeBrandedBudget(db, {database, owner, operation, now = Date.now()}) {
   if (!owner || !['product', 'search'].includes(operation)) throw Error('Provider budget identity required.');
   const limit = operation === 'search' ? 10 : 15;
-  const globalLimit = operation === 'search' ? 60 : 90;
   return takeProviderBudget(db, {
     database,
     owner,
     provider: 'open-food-facts',
     operation,
     ownerLimit: limit,
-    globalLimit,
+    globalLimit: limit,
     windowMs: 60_000,
     message: 'Too many food lookups. Try again in a minute.',
     now,
